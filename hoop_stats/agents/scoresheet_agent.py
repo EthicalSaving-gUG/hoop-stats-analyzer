@@ -16,8 +16,8 @@ from ..primitives import bbox_to_player, Point2D
 class ScoresheetAgent(BaseAgent):
     AGENT_NAME = "scoresheet"
 
-    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, **kwargs):
-        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=10, **kwargs)
+    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, *, tick_rate=10, **kwargs):
+        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=tick_rate, **kwargs)
         self._detector = None
         self._geometry = None
         self._shot_tracker = None
