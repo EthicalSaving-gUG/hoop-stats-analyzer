@@ -2,6 +2,7 @@ from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, WebSocket,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 import uvicorn
 import shutil
 import os
@@ -514,7 +515,7 @@ def run_background_visualize(job_id: str, file_path: str, output_path: str, mode
 @app.post("/analyze/file")
 async def analyze_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     try:
-        file_path = _store_upload(file)
+        file_path = await run_in_threadpool(_store_upload, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -533,7 +534,7 @@ async def visualize_file(
 ):
     """Render a primitives-only visualization video. mode = 'wireframe' or 'overlay'."""
     try:
-        file_path = _store_upload(file)
+        file_path = await run_in_threadpool(_store_upload, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -564,7 +565,7 @@ async def export3d_file(
 ):
     """Export per-frame 3D primitive vectors as JSON (no video rendering)."""
     try:
-        file_path = _store_upload(file)
+        file_path = await run_in_threadpool(_store_upload, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -948,7 +949,7 @@ async def manual_export():
 @app.post("/manual/upload-video")
 async def manual_upload_video(request: Request, file: UploadFile = File(...)):
     try:
-        file_path = _store_upload(file)
+        file_path = await run_in_threadpool(_store_upload, file)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"video_url": str(request.url_for("uploads", path=file_path.name))}
