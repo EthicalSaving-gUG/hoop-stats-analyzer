@@ -136,14 +136,12 @@ class ScoresheetAgent(BaseAgent):
 
         self._known_players = current_players
 
-        # Detect ball
-        ball_boxes = self._detector.detect_ball(frame)
-        ball_primitives = []
-        for ball in ball_boxes:
-            # Map ball position to real-world meters
-            mx, my = self._geometry.pixel_to_meter(ball.center.x, ball.center.y)
-            ball.meter_pos = Point2D(mx, my)
-            ball_primitives.append(ball)
+        # Keep the meter-space telemetry separate from the slotted Ball primitives.
+        ball_primitives = self._detector.detect_ball(frame)
+        ball_meter_pos = None
+        if ball_primitives:
+            center = ball_primitives[0].center
+            ball_meter_pos = self._geometry.pixel_to_meter(center.x, center.y)
 
         # Update court tracking telemetry in GameState
         with self.game_state._lock:
@@ -157,9 +155,9 @@ class ScoresheetAgent(BaseAgent):
                     }
             self.game_state.court_tracking["players"] = player_positions
 
-            if ball_primitives and ball_primitives[0].meter_pos:
-                b_pos = ball_primitives[0].meter_pos
-                self.game_state.court_tracking["ball"] = [round(b_pos.x, 2), round(b_pos.y, 2)]
+            if ball_meter_pos is not None:
+                mx, my = ball_meter_pos
+                self.game_state.court_tracking["ball"] = [round(mx, 2), round(my, 2)]
             else:
                 self.game_state.court_tracking["ball"] = None
 
