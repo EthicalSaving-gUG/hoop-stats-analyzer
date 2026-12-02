@@ -1,16 +1,16 @@
 # Graph Report - hoop-stats-analyzer  (2026-12-02)
 
 ## Corpus Check
-- 109 files · ~136,690 words
+- 109 files · ~136,745 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 1369 nodes · 2820 edges · 77 communities (73 shown, 4 thin omitted)
-- Extraction: 88% EXTRACTED · 12% INFERRED · 0% AMBIGUOUS · INFERRED: 336 edges (avg confidence: 0.51)
+- 1369 nodes · 2816 edges · 77 communities (73 shown, 4 thin omitted)
+- Extraction: 88% EXTRACTED · 12% INFERRED · 0% AMBIGUOUS · INFERRED: 338 edges (avg confidence: 0.51)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c30bf70a`
+- Built from commit: `1c81420e`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -91,8 +91,8 @@
 
 ## God Nodes (most connected - your core abstractions)
 1. `Point2D` - 129 edges
-2. `Ball` - 89 edges
-3. `PlayerCapsule` - 76 edges
+2. `Ball` - 87 edges
+3. `PlayerCapsule` - 74 edges
 4. `Rim` - 69 edges
 5. `ShotTracker` - 58 edges
 6. `CourtGeometry` - 50 edges
@@ -191,8 +191,8 @@ Cohesion: 0.19
 Nodes (21): BackgroundTasks, Exception, analyze_file(), analyze_swisstransfer(), export3d_file(), manual_upload_video(), _mark_job_failed(), Path (+13 more)
 
 ### Community 18 - "get_dominant_jersey_color"
-Cohesion: 0.10
-Nodes (21): assign_teams_by_color(), _classify_color_name(), classify_person_referee_or_player(), cluster_teams_from_features(), extract_jersey_lab_signature(), _extract_torso_pixels_bgr(), get_dominant_jersey_color(), Returns median CIE-Lab [L, a, b] torso signature for robust team clustering. (+13 more)
+Cohesion: 0.11
+Nodes (19): assign_teams_by_color(), _classify_color_name(), cluster_teams_from_features(), extract_jersey_lab_signature(), _extract_torso_pixels_bgr(), get_dominant_jersey_color(), Returns median CIE-Lab [L, a, b] torso signature for robust team clustering., Dynamically clusters player tracks into 'home' and 'away' from CIE-Lab torso (+11 more)
 
 ### Community 19 - "Sphere3D"
 Cohesion: 0.13
@@ -264,7 +264,7 @@ Nodes (17): AutomatedCourtCalibrator, CourtCalibrationResult, ndarray, court_cal
 
 ### Community 36 - "base_agent.py"
 Cohesion: 0.19
-Nodes (10): Referee Signals Agent.  Uses Google MediaPipe PoseLandmarker (Tasks API) to trac, Any, ndarray, referee_detector.py =================== Computer vision classifier for detecting, Analyzes the leg area to distinguish referees' long black pants ("lange Hose"), Evaluates whether a person detected in the frame is a referee.         Supports, Helper to evaluate directly from MediaPipe landmarks., Analyzes the torso area to check for DBB/FIBA grey shirt or stripes.         Ret (+2 more)
+Nodes (10): Referee Signals Agent.  Uses Google MediaPipe PoseLandmarker (Tasks API) to tr, Any, ndarray, referee_detector.py =================== Computer vision classifier for detecting, Analyzes the leg area to distinguish referees' long black pants ("lange Hose"), Evaluates whether a person detected in the frame is a referee.         Supports, Helper to evaluate directly from MediaPipe landmarks., Analyzes the torso area to check for DBB/FIBA grey shirt or stripes.         Ret (+2 more)
 
 ### Community 37 - "Backboard"
 Cohesion: 0.08
@@ -276,7 +276,7 @@ Nodes (8): dependencies, axios, framer-motion, lucide-react, devDependencies, au
 
 ### Community 39 - "RefereeSignalsAgent"
 Cohesion: 0.12
-Nodes (13): Any, ndarray, Public evaluation method for a single person pose.         Enforces referee veri, Evaluate heuristics for FIBA/NBA hand signals using 3D coordinates.         Note, RefereeSignalsAgent, create_pose_landmarks(), When a basketball player (e.g. shooting or calling for ball with arm up) makes a, When a verified referee (grey shirt, long pants) raises an arm,         the gest (+5 more)
+Nodes (13): Any, ndarray, Public evaluation method for a single person pose.         Enforces referee ver, Evaluate heuristics for FIBA/NBA hand signals using 3D coordinates.         Not, RefereeSignalsAgent, create_pose_landmarks(), When a basketball player (e.g. shooting or calling for ball with arm up) makes a, When a verified referee (grey shirt, long pants) raises an arm,         the gest (+5 more)
 
 ### Community 40 - "ScoresheetAgent"
 Cohesion: 0.12
@@ -299,8 +299,8 @@ Cohesion: 0.16
 Nodes (7): JerseyOCR, Processes a crop of a player and attempts to find a number.         Uses adapti, Processes player crop and returns (number_str, confidence_float) or (None, 0.0)., ocr(), test_ocr.py — tests for hoop_stats.ocr (JerseyOCR), Draw the number '23' in white on a dark background and pass to OCR.         Res, TestJerseyOCR
 
 ### Community 45 - "ball_near_player"
-Cohesion: 0.18
-Nodes (11): Evaluates visual characteristics of persons on court to identify referees., RefereeDetector, create_person_frame(), DBB / FIBA referee wearing grey jersey and long black pants is classified as ref, Traditional striped referee shirt + long black pants is classified as referee., Player with red jersey and shorts with exposed skin is NOT a referee., Player with blue jersey and shorts is NOT a referee., A person wearing a grey shirt but basketball shorts (exposed skin) is rejected. (+3 more)
+Cohesion: 0.16
+Nodes (13): Evaluates visual characteristics of persons on court to identify referees., RefereeDetector, classify_person_referee_or_player(), Convenience function to classify whether a detected person bounding box     corr, create_person_frame(), DBB / FIBA referee wearing grey jersey and long black pants is classified as ref, Traditional striped referee shirt + long black pants is classified as referee., Player with red jersey and shorts with exposed skin is NOT a referee. (+5 more)
 
 ### Community 46 - "TestCamera3DCalibration"
 Cohesion: 0.19
@@ -384,7 +384,7 @@ Nodes (3): Expanding the ESLint configuration, React Compiler, React + Vite
 
 ### Community 73 - "ground_image"
 Cohesion: 0.25
-Nodes (8): Request, extract_frame(), _get_grounder(), get_highlights(), ground_image(), _image_size(), Scan GAME_STATE.events for SHOT_MAKE or VIOLATION_ALERT events,     slice the so, _resolve_video_source()
+Nodes (8): Request, extract_frame(), _get_grounder(), get_highlights(), ground_image(), _image_size(), Scan GAME_STATE.events for SHOT_MAKE or VIOLATION_ALERT events,     slice the s, _resolve_video_source()
 
 ### Community 74 - "grounding_status"
 Cohesion: 0.33
@@ -403,16 +403,16 @@ Nodes (3): ManualDashboard(), STAT_FIELDS, VideoPlayer()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Point2D` connect `Point2D` to `PrimitiveRenderer`, `ShotTracker`, `Backboard`, `RimDetector`, `TestHoopDetector`, `TestDataExporter`, `PlayerCapsule`, `CourtGeometry`, `HoopDetector`, `Sphere3D`, `primitives.py`, `metrics.py`, `Ball`, `BasketballAnalyzer`, `_segment_worker`, `primitive_renderer.py`, `RefereeAgent`, `Point3D`?**
-  _High betweenness centrality (0.111) - this node is a cross-community bridge._
+  _High betweenness centrality (0.120) - this node is a cross-community bridge._
 - **Why does `PrimitiveRenderer` connect `PrimitiveRenderer` to `.render_frame_3d`, `ShotTracker`, `RimDetector`, `server.py`, `TestDataExporter`, `CourtGeometry`, `PlayerCapsule`, `Point2D`, `HoopDetector`, `Path`, `Sphere3D`, `ManualPlayer`, `RefereeAgent`, `Point3D`?**
-  _High betweenness centrality (0.077) - this node is a cross-community bridge._
+  _High betweenness centrality (0.079) - this node is a cross-community bridge._
 - **Why does `CourtGeometry` connect `CourtGeometry` to `PrimitiveRenderer`, `ShotTracker`, `TestHoopDetector`, `__init__.py`, `Point2D`, `HoopDetector`, `BasketballAnalyzer`, `_segment_worker`, `RefereeAgent`?**
   _High betweenness centrality (0.064) - this node is a cross-community bridge._
 - **Are the 43 inferred relationships involving `Point2D` (e.g. with `BasketballAnalyzer` and `Camera3D`) actually correct?**
   _`Point2D` has 43 INFERRED edges - model-reasoned connections that need verification._
-- **Are the 36 inferred relationships involving `Ball` (e.g. with `BasketballAnalyzer` and `Camera3D`) actually correct?**
-  _`Ball` has 36 INFERRED edges - model-reasoned connections that need verification._
-- **Are the 39 inferred relationships involving `PlayerCapsule` (e.g. with `BasketballAnalyzer` and `Camera3D`) actually correct?**
-  _`PlayerCapsule` has 39 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 35 inferred relationships involving `Ball` (e.g. with `Camera3D` and `HoopDetector`) actually correct?**
+  _`Ball` has 35 INFERRED edges - model-reasoned connections that need verification._
+- **Are the 38 inferred relationships involving `PlayerCapsule` (e.g. with `Camera3D` and `HoopDetector`) actually correct?**
+  _`PlayerCapsule` has 38 INFERRED edges - model-reasoned connections that need verification._
 - **Are the 35 inferred relationships involving `Rim` (e.g. with `Camera3D` and `HoopDetector`) actually correct?**
   _`Rim` has 35 INFERRED edges - model-reasoned connections that need verification._
