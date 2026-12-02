@@ -607,6 +607,12 @@ async def start_game(config: dict):
     """
     global GAME_STATE, STREAM_MGR, AGENTS
 
+    processing_fps = config.get("processing_fps")
+    if "processing_fps" in config and (
+        type(processing_fps) not in (int, float) or not 0 < processing_fps < float("inf")
+    ):
+        raise HTTPException(status_code=422, detail="processing_fps must be a positive finite number")
+
     # Stop any existing session
     if STREAM_MGR:
         for a in AGENTS.values():
@@ -636,16 +642,18 @@ async def start_game(config: dict):
 
     AGENTS = {}
     requested_agents = config.get("agents", [])
-    processing_fps = config.get("processing_fps", 10)
-    
     for agent_name in requested_agents:
         cls = AGENT_CLASSES.get(agent_name)
         if cls:
+            options = {}
+            if "processing_fps" in config:
+                options["tick_rate"] = processing_fps
+            if agent_name == "pose":
+                options["pose_model"] = config.get("pose_model", "mediapipe")
             agent = cls(
                 GAME_STATE, STREAM_MGR,
                 camera_ids=camera_ids, audio_ids=audio_ids,
-                tick_rate=processing_fps,
-                pose_model=config.get("pose_model", "mediapipe")
+                **options,
             )
             agent.start()
             AGENTS[agent_name] = agent

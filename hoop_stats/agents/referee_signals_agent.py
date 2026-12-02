@@ -32,10 +32,10 @@ from ..referee_detector import RefereeDetector, RefereeClassification
 class RefereeSignalsAgent(BaseAgent):
     AGENT_NAME = "referee_signals"
 
-    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, **kwargs):
+    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, *, tick_rate=10, **kwargs):
         # Run at 10-15 Hz to save CPU while still catching 1-2 second gestures
         self._enforce_referee_check = kwargs.pop("enforce_referee_check", True)
-        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=10, **kwargs)
+        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=tick_rate, **kwargs)
         self._landmarker = None
         self._current_gesture = None
         self._current_referee_info = None
