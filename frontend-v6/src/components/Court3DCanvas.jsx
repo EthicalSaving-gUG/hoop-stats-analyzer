@@ -290,7 +290,7 @@ const Court3DCanvas = ({ courtTracking = null, shots = [] }) => {
         }
 
         if (courtTracking && courtTracking.players) {
-            Object.entries(courtTracking.players).forEach(([playerId, pData]) => {
+            Object.entries(courtTracking.players).forEach(([, pData]) => {
                 const pos = pData.pos; // [mx, my] in court coordinates (0 to 28m, 0 to 15m)
                 if (!pos || pos.length < 2) return;
 

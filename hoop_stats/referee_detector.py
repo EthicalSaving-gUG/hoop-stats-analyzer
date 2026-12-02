@@ -48,10 +48,10 @@ class RefereeDetector:
     """
 
     def __init__(self,
-                 grey_sat_max: int = 55,
-                 grey_val_min: int = 50,
-                 grey_val_max: int = 215,
-                 dark_pants_val_max: int = 75,
+                 grey_sat_max: int = 72,
+                 grey_val_min: int = 55,
+                 grey_val_max: int = 210,
+                 dark_pants_val_max: int = 84,
                  min_referee_conf: float = 0.52):
         self.grey_sat_max = grey_sat_max
         self.grey_val_min = grey_val_min
@@ -76,21 +76,19 @@ class RefereeDetector:
 
         total_pixels = torso_crop.shape[0] * torso_crop.shape[1]
 
-        # Criteria for Grey (low saturation, moderate brightness, balanced RGB)
-        # 1. HSV Saturation <= grey_sat_max
+        # Criteria for Grey (low/moderate saturation under gym lights, mid brightness, balanced RGB)
         sat_mask = s <= self.grey_sat_max
-        # 2. HSV Value in [grey_val_min, grey_val_max]
         val_mask = (v >= self.grey_val_min) & (v <= self.grey_val_max)
-        # 3. Channel neutrality (R, G, B are very close)
         channel_diff = np.maximum.reduce([np.abs(r.astype(int) - g.astype(int)),
                                           np.abs(g.astype(int) - b.astype(int)),
                                           np.abs(r.astype(int) - b.astype(int))])
-        neutral_mask = channel_diff <= 26
+        neutral_mask = channel_diff <= 34
 
         grey_mask = sat_mask & val_mask & neutral_mask
         grey_ratio = float(np.count_nonzero(grey_mask)) / total_pixels
 
         mean_sat = float(np.mean(s))
+        median_sat = float(np.median(s))
         mean_val = float(np.mean(v))
         channel_std = float(np.std([np.mean(b), np.mean(g), np.mean(r)]))
 
@@ -101,26 +99,36 @@ class RefereeDetector:
 
         is_striped = False
         stripes_score = 0.0
-        if vertical_edge_energy > 28.0 and channel_std < 15.0 and mean_sat < 70:
-            # Significant vertical edges with neutral color = stripes!
+        dark_stripe_ratio = float(np.count_nonzero(v <= 75)) / total_pixels
+        light_stripe_ratio = float(np.count_nonzero(v >= 165)) / total_pixels
+        row_mid = gray[gray.shape[0] // 2, :]
+        transitions = int(np.count_nonzero((row_mid[1:] > 128) != (row_mid[:-1] > 128))) if len(row_mid) > 4 else 0
+        if (
+            vertical_edge_energy > 28.0
+            and channel_std < 15.0
+            and median_sat < 70
+            and dark_stripe_ratio >= 0.22
+            and light_stripe_ratio >= 0.22
+            and transitions >= 4
+        ):
             stripes_score = min(1.0, vertical_edge_energy / 50.0)
             is_striped = True
 
-        # Base grey score calculation
-        # If mean saturation is high, it is a colored team jersey (Red, Blue, Green, etc.)
-        sat_penalty = min(1.0, mean_sat / 90.0)
-        pure_grey_score = max(0.0, grey_ratio * 1.2 - sat_penalty * 0.4)
+        # Reject bright white player jerseys (high V) and dark black jerseys (low V)
+        sat_penalty = min(1.0, max(0.0, median_sat - 35.0) / 70.0)
+        brightness_penalty = 0.35 if (mean_val > 175 or mean_val < 58) else (0.15 if mean_val > 152 else 0.0)
+        pure_grey_score = max(0.0, grey_ratio * 1.2 - sat_penalty * 0.35 - brightness_penalty)
         pure_grey_score = min(1.0, pure_grey_score)
 
         if is_striped and stripes_score > pure_grey_score:
             shirt_score = stripes_score
             shirt_color = "Stripes"
+        elif median_sat > 72:
+            shirt_score = 0.05
+            shirt_color = "TeamColor"
         elif pure_grey_score >= 0.40:
             shirt_score = pure_grey_score
             shirt_color = "Grey"
-        elif mean_sat > 70:
-            shirt_score = 0.05
-            shirt_color = "TeamColor"
         else:
             shirt_score = pure_grey_score
             shirt_color = "Neutral"
@@ -154,25 +162,23 @@ class RefereeDetector:
         h, s, v = cv2.split(hsv)
 
         # 1. Dark Fabric Detection (Black / Dark Trousers)
-        dark_mask = (v <= self.dark_pants_val_max) & (s <= 110)
+        # Note: Under warm tungsten/LED gym lighting & YUV compression, very dark black cloth (V <= 58)
+        # exhibits artificially inflated HSV saturation (S up to 255), so keep S unrestricted at very low V.
+        dark_mask = (v <= 58) | ((v <= self.dark_pants_val_max + 12) & (s <= 175))
         dark_ratio = float(np.count_nonzero(dark_mask)) / total_pixels
 
-        # 2. Skin Tone Detection (detects bare knees and calves typical for basketball shorts)
-        # Using combined HSV and YCrCb for high precision
-        h_skin_mask = ((h <= 25) | (h >= 165)) & (s >= 35) & (s <= 190) & (v >= 65) & (v <= 250)
-        
+        # 2. Skin Tone Detection (lit bare knees/calves for shorts; V>=105 excludes dark trousers)
+        h_skin_mask = ((h <= 14) | (h >= 165)) & (s >= 35) & (s <= 185) & (v >= 105) & (v <= 250)
         ycrcb = cv2.cvtColor(leg_crop, cv2.COLOR_BGR2YCrCb)
         y_c, cr, cb = cv2.split(ycrcb)
-        ycrcb_skin_mask = (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)
+        ycrcb_skin_mask = (y_c >= 90) & (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)
 
         skin_mask = h_skin_mask & ycrcb_skin_mask
         skin_ratio = float(np.count_nonzero(skin_mask)) / total_pixels
-        has_skin_on_legs = skin_ratio >= 0.07
+        has_skin_on_legs = skin_ratio >= 0.09
 
         # 3. Leg Height Continuity Analysis (Upper Leg vs Lower Leg)
-        # Referees wearing long pants have continuous dark fabric from upper thigh to ankle.
-        # Players wearing shorts have a discontinuity: shorts color -> skin tone / socks.
-        mid_y = int(lh * 0.45)
+        mid_y = int(lh * 0.48)
         upper_leg = leg_crop[:mid_y, :]
         lower_leg = leg_crop[mid_y:, :]
 
@@ -180,21 +186,19 @@ class RefereeDetector:
         lower_v = float(np.mean(cv2.cvtColor(lower_leg, cv2.COLOR_BGR2HSV)[:, :, 2])) if lower_leg.size > 0 else 100.0
         v_diff = abs(upper_v - lower_v)
 
-        lower_dark_ratio = float(np.count_nonzero(cv2.cvtColor(lower_leg, cv2.COLOR_BGR2HSV)[:, :, 2] <= self.dark_pants_val_max)) / (lower_leg.shape[0] * lower_leg.shape[1]) if lower_leg.size > 0 else 0.0
+        upper_dark_ratio = float(np.mean(dark_mask[:mid_y, :])) if mid_y > 0 else 0.0
+        lower_dark_ratio = float(np.mean(dark_mask[mid_y:, :])) if mid_y < lh else 0.0
 
-        # Scoring
+        # Scoring: require continuous dark fabric from upper thigh through lower calf/ankle
         if has_skin_on_legs:
-            # Significant bare skin on legs → clearly basketball shorts!
             pants_score = max(0.0, 0.25 - skin_ratio * 1.5)
             pants_type = "shorts"
         else:
-            # No skin on legs. Check if it's continuous dark fabric
-            if dark_ratio >= 0.45 and lower_dark_ratio >= 0.35 and v_diff < 35:
-                # Strong long black pants signal
+            if dark_ratio >= 0.52 and upper_dark_ratio >= 0.55 and lower_dark_ratio >= 0.32 and v_diff < 55:
                 pants_score = min(1.0, 0.50 + dark_ratio * 0.50)
                 pants_type = "long_pants"
-            elif dark_ratio >= 0.30:
-                pants_score = min(1.0, 0.40 + dark_ratio * 0.40)
+            elif dark_ratio >= 0.45 and upper_dark_ratio >= 0.50 and lower_dark_ratio >= 0.35:
+                pants_score = min(1.0, 0.42 + dark_ratio * 0.40)
                 pants_type = "long_pants"
             else:
                 pants_score = 0.20
@@ -270,18 +274,16 @@ class RefereeDetector:
                 reasons=["Person bounding box too small"]
             )
 
-        # 2. Extract Torso & Leg Crops
-        # Torso: upper 22% - 54% of bbox height, middle 20% - 80% width
-        torso_y1 = y1 + int(box_h * 0.22)
-        torso_y2 = y1 + int(box_h * 0.54)
-        torso_x1 = x1 + int(box_w * 0.20)
-        torso_x2 = x2 - int(box_w * 0.20)
+        # 2. Extract Torso & Leg Crops (central horizontally to reduce background leakage)
+        torso_y1 = y1 + int(box_h * 0.20)
+        torso_y2 = y1 + int(box_h * 0.50)
+        torso_x1 = x1 + int(box_w * 0.24)
+        torso_x2 = x2 - int(box_w * 0.24)
 
-        # Legs: 55% - 92% of bbox height, middle 20% - 80% width
         legs_y1 = y1 + int(box_h * 0.55)
         legs_y2 = y1 + int(box_h * 0.92)
-        legs_x1 = x1 + int(box_w * 0.20)
-        legs_x2 = x2 - int(box_w * 0.20)
+        legs_x1 = x1 + int(box_w * 0.26)
+        legs_x2 = x2 - int(box_w * 0.26)
 
         torso_crop = frame[torso_y1:torso_y2, torso_x1:torso_x2]
         legs_crop = frame[legs_y1:legs_y2, legs_x1:legs_x2]

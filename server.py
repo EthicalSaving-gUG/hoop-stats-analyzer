@@ -1078,12 +1078,14 @@ async def get_manual_stats_metadata():
 async def list_available_videos():
     videos = []
     if UPLOAD_DIR.exists():
-        for f in UPLOAD_DIR.glob("*"):
-            if f.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+        for f in sorted(UPLOAD_DIR.rglob("*")):
+            if f.is_file() and f.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+                rel = f.relative_to(UPLOAD_DIR).as_posix()
                 videos.append({
                     "name": f.name,
-                    "url": f"/uploads/{f.name}",
-                    "size_mb": round(f.stat().st_size / (1024 * 1024), 1)
+                    "path": f"uploads/{rel}",
+                    "url": f"/uploads/{rel}",
+                    "size_mb": round(f.stat().st_size / (1024 * 1024), 1),
                 })
     return {"videos": videos}
 
@@ -1093,11 +1095,40 @@ async def get_ai_events():
     if clips_manifest.exists():
         with open(clips_manifest, "r", encoding="utf-8") as f:
             return json.load(f)
+    eval_candidates = sorted(RESULTS_DIR.glob("match_spt*_evaluation.json"), reverse=True)
+    if eval_candidates:
+        with open(eval_candidates[0], "r", encoding="utf-8") as f:
+            return json.load(f)
     eval_file = RESULTS_DIR / "match_oerlenbach_evaluation.json"
     if eval_file.exists():
         with open(eval_file, "r", encoding="utf-8") as f:
             return json.load(f)
     return {"clips": []}
+
+def _run_swisstransfer_analysis(job_id: str, share_url: str, calibration: dict):
+    try:
+        from hoop_stats.swisstransfer import download_swisstransfer_video
+        JOBS[job_id]["status"] = "Downloading SwissTransfer video..."
+        local_path, meta = download_swisstransfer_video(share_url, cache_dir=str(UPLOAD_DIR / "swisstransfer_cache"))
+        if not local_path:
+            raise RuntimeError("Could not download SwissTransfer share URL")
+        file_path = Path(local_path)
+        output_name = str(RESULTS_DIR / f"stats_{file_path.stem}_{job_id[:8]}")
+        run_background_analysis(job_id, str(file_path), output_name, calibration)
+    except Exception as exc:
+        _mark_job_failed(job_id, exc)
+
+@app.post("/analyze/swisstransfer")
+async def analyze_swisstransfer(background_tasks: BackgroundTasks, data: dict):
+    import re
+    share_url = str(data.get("url", "")).strip()
+    if not re.match(r"^https://(www\.)?swisstransfer\.com/dl/[A-Za-z0-9-]+/?$", share_url):
+        raise HTTPException(status_code=400, detail="Valid https://www.swisstransfer.com/dl/<uuid> URL required")
+    job_id = str(uuid.uuid4())
+    JOBS[job_id] = {"progress": 0, "status": "Resolving SwissTransfer...", "result_file": None, "error": None}
+    calibration = _load_calibration()
+    background_tasks.add_task(_run_swisstransfer_analysis, job_id, share_url, calibration)
+    return {"status": "success", "job_id": job_id}
 
 @app.get("/api/swisstransfer-resolve")
 async def resolve_swisstransfer_endpoint(url: str):

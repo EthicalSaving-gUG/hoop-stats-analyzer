@@ -322,10 +322,20 @@ OFFICIAL_GROUND_TRUTH_BRENDLORENZEN = {
 }
 
 
-def get_ground_truth_for_match(match_id: int = 2) -> dict:
-    if match_id == 4:
-        return OFFICIAL_GROUND_TRUTH_BRENDLORENZEN
-    return OFFICIAL_GROUND_TRUTH_UFFENHEIM
+_GROUND_TRUTH_BY_MATCH = {
+    2: OFFICIAL_GROUND_TRUTH_UFFENHEIM,
+    4: OFFICIAL_GROUND_TRUTH_BRENDLORENZEN,
+}
+
+
+def has_ground_truth(match_id: int) -> bool:
+    """Returns True if an official DBB ground-truth scoresheet is registered for match_id."""
+    return int(match_id) in _GROUND_TRUTH_BY_MATCH
+
+
+def get_ground_truth_for_match(match_id: int = 2) -> Optional[dict]:
+    """Returns the official DBB ground truth for match_id, or None when none is registered."""
+    return _GROUND_TRUTH_BY_MATCH.get(int(match_id))
 
 
 class BenchmarkEvaluator:
@@ -333,14 +343,21 @@ class BenchmarkEvaluator:
     Compares detected match metrics against official Ground Truth.
     """
 
-    def __init__(self, ground_truth: dict = None, match_id: int = 2):
-        self.gt = ground_truth or get_ground_truth_for_match(match_id)
+    def __init__(self, ground_truth: Optional[dict] = None, match_id: int = 2):
+        if ground_truth is not None:
+            self.gt = ground_truth
+        else:
+            self.gt = get_ground_truth_for_match(match_id) or {}
+        self.has_ground_truth = bool(self.gt and self.gt.get("team_totals"))
 
     def evaluate_team_totals(self, detected_totals: dict) -> dict:
         """
         Computes metric deltas and accuracy percentages between detected and ground truth totals.
+        Returns {} if no official ground truth is available for the match.
         """
         gt_totals = self.gt.get("team_totals", {})
+        if not gt_totals:
+            return {}
         comparison = {}
 
         metrics_to_check = [

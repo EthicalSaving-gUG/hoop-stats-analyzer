@@ -12,7 +12,7 @@ const STATUS_ACTIONS = [
 function ReviewQueue({ onBack, resultFile }) {
   const [events, setEvents] = useState([]);
   const [inputResultFile, setInputResultFile] = useState(resultFile || '');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const fetchEvents = async () => {
@@ -30,7 +30,24 @@ function ReviewQueue({ onBack, resultFile }) {
   };
 
   useEffect(() => {
-    fetchEvents();
+    let cancelled = false;
+    const params = inputResultFile ? { result_file: inputResultFile } : {};
+    axios.get(`${API_BASE}/review/events`, { params })
+      .then(res => {
+        if (!cancelled) {
+          setEvents(res.data.events || []);
+          setError('');
+        }
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setError(err.response?.data?.detail || 'Review-Events konnten nicht geladen werden.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

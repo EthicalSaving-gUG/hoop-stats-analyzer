@@ -77,30 +77,43 @@ jobs:
           pip install -r requirements.txt
 
       - name: 📥 Download Match Video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
         run: |
           python -c "
-          import sys, urllib.request, re, os
+          import os, subprocess, sys
 
-          url = '${{ inputs.video_url }}'.strip()
+          url = os.environ.get('VIDEO_URL', '').strip()
           print(f'Original URL: {url}')
-
-          # Auto-convert Dropbox links for direct download
-          if 'dropbox.com' in url:
-              if 'dl=0' in url:
-                  url = url.replace('dl=0', 'dl=1')
-              elif 'raw=1' not in url and 'dl=1' not in url:
-                  url += ('&dl=1' if '?' in url else '?dl=1')
-              print(f'Converted Dropbox URL: {url}')
-
-          # Auto-convert Nextcloud links if needed
-          if ('nextcloud' in url or 'owncloud' in url) and not url.endswith('/download'):
-              if '/s/' in url:
-                  url = url.rstrip('/') + '/download'
-                  print(f'Converted Nextcloud URL: {url}')
-
           out_file = 'input_video.mp4'
-          print(f'Downloading video to {out_file}...')
-          os.system(f'curl -L --retry 3 --retry-delay 5 -o {out_file} \"{url}\"')
+
+          if 'swisstransfer.com/dl/' in url:
+              from hoop_stats.swisstransfer import download_swisstransfer_video
+              local_path, meta = download_swisstransfer_video(url, cache_dir='uploads/swisstransfer_cache')
+              if not local_path or not os.path.exists(local_path):
+                  print('❌ Failed to download SwissTransfer video')
+                  sys.exit(1)
+              if os.path.exists(out_file):
+                  os.remove(out_file)
+              os.replace(local_path, out_file)
+              print(f'Downloaded SwissTransfer file: {meta}')
+          else:
+              # Auto-convert Dropbox links for direct download
+              if 'dropbox.com' in url:
+                  if 'dl=0' in url:
+                      url = url.replace('dl=0', 'dl=1')
+                  elif 'raw=1' not in url and 'dl=1' not in url:
+                      url += ('&dl=1' if '?' in url else '?dl=1')
+                  print(f'Converted Dropbox URL: {url}')
+
+              # Auto-convert Nextcloud links if needed
+              if ('nextcloud' in url or 'owncloud' in url) and not url.endswith('/download'):
+                  if '/s/' in url:
+                      url = url.rstrip('/') + '/download'
+                      print(f'Converted Nextcloud URL: {url}')
+
+              print(f'Downloading video to {out_file}...')
+              subprocess.run(['curl', '-fL', '--retry', '3', '--retry-delay', '5', '-o', out_file, url], check=True)
           "
 
           if [ ! -f input_video.mp4 ] || [ ! -s input_video.mp4 ]; then

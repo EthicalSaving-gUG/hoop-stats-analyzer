@@ -107,3 +107,31 @@ def test_confidence_decay(blank_frame):
     conf_after = det.confidence[0]
     
     assert conf_after < conf_before
+
+
+def test_lit_frame_rejects_dark_led_scoreboard():
+    """Lit gym frame with only a red LED scoreboard inside a black housing must return no rim."""
+    frame = np.full((720, 1280, 3), 180, dtype=np.uint8)
+    # Dark scoreboard bezel in top center
+    cv2.rectangle(frame, (580, 60), (700, 125), (15, 15, 15), -1)
+    # Glowing red LED digits inside the dark housing
+    cv2.circle(frame, (635, 92), 18, (10, 10, 240), -1)
+
+    det = RimDetector(1280, 720, smoothing=0.35)
+    rims = det.detect(frame)
+    assert len(rims) == 0
+
+
+def test_panning_jump_resets_smoothing(blank_frame):
+    """Large horizontal rim jump (camera pan) snaps immediately instead of smearing midpoint."""
+    det = RimDetector(1280, 720, smoothing=0.35)
+    f1 = blank_frame.copy()
+    draw_synthetic_rim(f1, 220, 200, 20)
+    det.detect(f1)
+    assert abs(det.get_rims()[0].center.x - 220) < 5
+
+    f2 = blank_frame.copy()
+    draw_synthetic_rim(f2, 520, 200, 20)
+    det.detect(f2)
+    # Jump > 100px resets directly near 520 instead of 0.65*220 + 0.35*520 = 325
+    assert abs(det.get_rims()[0].center.x - 520) < 10

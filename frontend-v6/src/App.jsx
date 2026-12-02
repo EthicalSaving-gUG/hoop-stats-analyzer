@@ -56,6 +56,7 @@ function App() {
   const [poseModel, setPoseModel] = useState('mediapipe');
   const [health, setHealth] = useState(null);
   const [apiError, setApiError] = useState('');
+  const [liveError, setLiveError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -154,10 +155,14 @@ function App() {
   };
 
   const startLiveGame = async () => {
-    const activeAgents = Object.entries(enabledAgents).filter(([_, v]) => v).map(([k]) => k);
+    const activeAgents = Object.entries(enabledAgents).filter(([, v]) => v).map(([k]) => k);
     const validCameras = cameras.filter(c => c.source.trim());
-    if (validCameras.length === 0) return;
+    if (validCameras.length === 0) {
+      setLiveError('Bitte mindestens eine gültige Kamera-Quelle angeben.');
+      return;
+    }
 
+    setLiveError('');
     try {
       await axios.post(`${API_BASE}/game/start`, {
         cameras: validCameras,
@@ -170,6 +175,8 @@ function App() {
       });
       setAppState('LIVE');
     } catch (e) {
+      const msg = e.response?.data?.detail || e.message || 'Live-Spiel konnte nicht gestartet werden.';
+      setLiveError(msg);
       console.error('Failed to start game:', e);
     }
   };
@@ -382,7 +389,12 @@ function App() {
             </div>
 
             {/* Start Button */}
-            <div className="text-center pt-4">
+            <div className="text-center pt-4 space-y-3">
+              {liveError && (
+                <div className="glass border border-rose-500/40 bg-rose-500/10 text-rose-300 px-4 py-2 rounded-lg text-sm">
+                  {liveError}
+                </div>
+              )}
               <button onClick={startLiveGame}
                 className="btn-primary px-10 py-4 rounded-xl font-semibold text-lg shadow-lg hover:shadow-orange-500/25 inline-flex items-center gap-3">
                 <Play className="w-5 h-5" /> Spiel starten

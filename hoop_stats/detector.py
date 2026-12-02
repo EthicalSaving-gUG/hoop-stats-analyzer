@@ -1,7 +1,12 @@
 import os
+from types import SimpleNamespace
+import cv2
+import numpy as np
 from ultralytics import YOLO
+from ultralytics.trackers.byte_tracker import BYTETracker
 import torch
 from .primitives import Ball, Rim, PlayerCapsule, bbox_to_ball, bbox_to_player, bbox_to_rim
+from .rim_detector import RimDetector
 
 try:
     from sahi import AutoDetectionModel
@@ -40,6 +45,8 @@ class HoopDetector:
         self.optimized_model_path = model_variant
         self.hoop_model_variant = hoop_model_variant
         self.hoop_model = self._load_optional_hoop_model(hoop_model_variant)
+        self._cv_rim_detector = None
+        self._static_ball_hits = {}
 
         # Load the base PyTorch model first (needed to check/export)
         try:
@@ -56,7 +63,7 @@ class HoopDetector:
         optimized_model_path = model_variant
 
         # ── Hardware Auto-Detection & Optimization ────────────────────
-        
+
         # 1. Check for NVIDIA CUDA & ONNX Runtime CUDA Acceleration
         if torch.cuda.is_available():
             self.device_name = f"GPU (CUDA: {torch.cuda.get_device_name(0)})"
@@ -70,7 +77,7 @@ class HoopDetector:
             except ImportError:
                 pass
             self.model = YOLO(optimized_model_path if optimized_model_path != model_variant else base_model)
-            
+
         # 2. Check for Windows DirectML / OpenVINO ONNX Execution Providers
         else:
             try:
@@ -82,7 +89,6 @@ class HoopDetector:
                     if os.path.exists(onnx_path):
                         optimized_model_path = onnx_path
                 elif 'DmlExecutionProvider' in providers:
-                    # AMD/Intel integrated GPU via DirectML
                     self.device_name = "GPU (DirectML / AMD)"
                     onnx_path = model_variant.replace('.pt', '.onnx')
                     if os.path.exists(onnx_path):
@@ -113,10 +119,10 @@ class HoopDetector:
                         self.device_name = "CPU (OpenVINO Optimized)"
                         print(f"  [Optimizer] Exporting {model_variant} to OpenVINO for CPU acceleration...")
                         base_model.export(format="openvino")
+                        optimized_model_path = ov_dir
                 except ImportError:
                     pass
-                    
-            # Load the optimized model
+
             if optimized_model_path != model_variant:
                 self.model = YOLO(optimized_model_path, task='detect')
             else:
@@ -127,7 +133,7 @@ class HoopDetector:
         if not hoop_model_variant or not os.path.exists(hoop_model_variant):
             print(
                 "  [HoopDetector] Hoop-specific model not found; "
-                "rim detection will use fallback heuristics only."
+                "rim detection will use CV backboard/rim fallback."
             )
             return None
 
@@ -136,6 +142,181 @@ class HoopDetector:
         except Exception as exc:
             print(f"  [HoopDetector] Could not load hoop model '{hoop_model_variant}': {exc}")
             return None
+
+    def create_player_tracker(self, frame_rate: float = 10.0):
+        """Creates a dedicated Ultralytics BYTETracker instance for person detections only."""
+        args = SimpleNamespace(
+            tracker_type="bytetrack",
+            track_high_thresh=0.30,
+            track_low_thresh=0.10,
+            new_track_thresh=0.30,
+            track_buffer=max(20, int(frame_rate * 2.5)),
+            match_thresh=0.80,
+            fuse_score=True,
+        )
+        return BYTETracker(args)
+
+    def _detect_ball_in_crops(
+        self, frame, crop_boxes: list[list[float]], fw: int, fh: int, conf: float = 0.11
+    ) -> list[list[float]]:
+        """Runs high-sensitivity sports-ball YOLO pass on cropped frame regions."""
+        found: list[list[float]] = []
+        for box in crop_boxes:
+            rx1, ry1, rx2, ry2 = [int(v) for v in box]
+            rx1, ry1 = max(0, rx1), max(0, ry1)
+            rx2, ry2 = min(fw, rx2), min(fh, ry2)
+            if rx2 - rx1 > 32 and ry2 - ry1 > 32:
+                patch = frame[ry1:ry2, rx1:rx2]
+                patch_res = self.model(patch, classes=[32], verbose=False, conf=conf, imgsz=640)
+                for r in patch_res:
+                    for pbox in r.boxes:
+                        bx1, by1, bx2, by2 = pbox.xyxy[0].tolist()
+                        full_box = [bx1 + rx1, by1 + ry1, bx2 + rx1, by2 + ry1]
+                        if self._is_plausible_ball_box(full_box, fw, fh, frame=frame):
+                            found.append(full_box)
+        return found
+
+    def detect_frame(
+        self,
+        frame,
+        rim_focus_boxes=None,
+        player_conf: float = 0.32,
+        ball_conf: float = 0.14,
+        tracker=None,
+        ball_roi_box=None,
+        use_sahi: bool = False,
+        fallback_court_crops: bool = False,
+    ) -> dict:
+        """
+        Single-pass YOLO inference detecting both players (class 0) and sports balls
+        (class 32) simultaneously, with optional ByteTrack tracking and high-res
+        rim/ball ROI focus crops when no full-frame ball is found.
+        """
+        fh, fw = frame.shape[:2]
+        min_conf = min(player_conf, ball_conf)
+        results = self.model(frame, classes=[0, 32], verbose=False, conf=min_conf, imgsz=640)
+
+        player_indices = []
+        player_boxes = []
+        raw_ball_boxes = []
+
+        if results and len(results[0].boxes) > 0:
+            boxes_obj = results[0].boxes
+            boxes_xyxy = boxes_obj.xyxy.cpu().numpy()
+            clss = boxes_obj.cls.cpu().numpy().astype(int)
+            confs = boxes_obj.conf.cpu().numpy()
+            for idx, (box, cls_id, conf) in enumerate(zip(boxes_xyxy, clss, confs)):
+                if cls_id == 0 and conf >= player_conf:
+                    player_indices.append(idx)
+                    player_boxes.append(box.tolist())
+                elif cls_id == 32 and conf >= ball_conf:
+                    if self._is_plausible_ball_box(box, fw, fh, frame=frame):
+                        raw_ball_boxes.append(box.tolist())
+
+        # High-resolution crop pass around active rims or last known ball ROI (skip redundant ROI overlap)
+        focus_crops = []
+        if not raw_ball_boxes and rim_focus_boxes:
+            focus_crops.extend(rim_focus_boxes)
+        if not raw_ball_boxes and ball_roi_box is not None:
+            bx1, by1, bx2, by2 = ball_roi_box
+            bcx, bcy = (bx1 + bx2) / 2.0, (by1 + by2) / 2.0
+            covered = any(fx1 <= bcx <= fx2 and fy1 <= bcy <= fy2 for fx1, fy1, fx2, fy2 in focus_crops)
+            if not covered:
+                focus_crops.append(ball_roi_box)
+
+        if focus_crops:
+            raw_ball_boxes.extend(self._detect_ball_in_crops(frame, focus_crops, fw, fh, conf=0.11))
+
+        if not raw_ball_boxes and fallback_court_crops:
+            court_crops = [
+                [0, int(fh * 0.05), int(fw * 0.54), int(fh * 0.72)],
+                [int(fw * 0.44), int(fh * 0.05), fw, int(fh * 0.72)],
+            ]
+            raw_ball_boxes.extend(self._detect_ball_in_crops(frame, court_crops, fw, fh, conf=0.11))
+
+        if not raw_ball_boxes and (use_sahi or os.getenv("HOOP_STATS_USE_SAHI", "0") == "1"):
+            raw_ball_boxes = self.detect_ball_raw(frame, rim_focus_boxes=None, use_sahi=True)
+
+        deduped_balls = self._dedup_boxes(raw_ball_boxes)
+        filtered_balls = self._filter_static_ball_false_positives(deduped_balls, fh=fh)
+        balls = [bbox_to_ball(b[0], b[1], b[2], b[3]) for b in filtered_balls]
+
+        tracked_players = []
+        if player_indices:
+            if tracker is not None:
+                person_det_slice = results[0].boxes[player_indices]
+                tracks = tracker.update(person_det_slice.cpu(), img=frame)
+                for trk in tracks:
+                    tracked_players.append(([float(trk[0]), float(trk[1]), float(trk[2]), float(trk[3])], int(trk[4])))
+            else:
+                for b in player_boxes:
+                    tracked_players.append((b, None))
+
+        return {
+            "players": tracked_players,
+            "balls": balls,
+        }
+
+    def _is_plausible_ball_box(self, box, fw: int, fh: int, frame=None) -> bool:
+        bw = float(box[2] - box[0])
+        bh = float(box[3] - box[1])
+        if bw <= 2.0 or bh <= 2.0:
+            return False
+        aspect = max(bw, bh) / min(bw, bh)
+        if aspect > 2.1:
+            return False
+        max_diam = max(48.0, fw * 0.055)
+        if bw > max_diam or bh > max_diam:
+            return False
+        if frame is not None and frame.size > 0 and float(np.mean(frame)) >= 60.0:
+            x1, y1 = max(0, int(box[0])), max(0, int(box[1]))
+            x2, y2 = min(fw, int(box[2]) + 1), min(fh, int(box[3]) + 1)
+            patch = frame[y1:y2, x1:x2]
+            if patch.size > 0:
+                ph, pw = patch.shape[:2]
+                if ph >= 8 and pw >= 8:
+                    core = patch[ph // 4 : (3 * ph) // 4, pw // 4 : (3 * pw) // 4]
+                else:
+                    core = patch
+                hsv = cv2.cvtColor(core, cv2.COLOR_BGR2HSV)
+                h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+                h50 = float(np.median(h))
+                s50 = float(np.median(s))
+                orange_ratio = float(np.mean(((h <= 26) | (h >= 165)) & (s >= 40) & (v >= 40)))
+                if not ((h50 <= 26 or h50 >= 165) and s50 >= 35 and orange_ratio >= 0.28):
+                    return False
+        return True
+
+    def _filter_static_ball_false_positives(self, boxes: list[list[float]], fh: int = 720) -> list[list[float]]:
+        """Suppresses stationary logos/door handles/shoes repeatedly misclassified as balls."""
+        self._static_call_idx = getattr(self, "_static_call_idx", 0) + 1
+        last_seen_map = getattr(self, "_static_ball_last_seen", None)
+        if last_seen_map is None:
+            last_seen_map = {}
+            self._static_ball_last_seen = last_seen_map
+
+        active_keys = set()
+        kept = []
+        upper_cutoff = fh * 0.28
+        for b in boxes:
+            cx_px = (b[0] + b[2]) / 2.0
+            cy_px = (b[1] + b[3]) / 2.0
+            key = (int(cx_px // 14), int(cy_px // 14))
+            active_keys.add(key)
+            self._static_ball_hits[key] = self._static_ball_hits.get(key, 0) + 1
+            last_seen_map[key] = self._static_call_idx
+            limit = 4 if cy_px < upper_cutoff else 8
+            if self._static_ball_hits[key] < limit:
+                kept.append(b)
+
+        # Only decay static hit counts after >8 consecutive calls absent (handles alternating-frame flicker)
+        for key in list(self._static_ball_hits.keys()):
+            if key not in active_keys and (self._static_call_idx - last_seen_map.get(key, 0)) > 8:
+                self._static_ball_hits[key] -= 1
+                if self._static_ball_hits[key] <= 0:
+                    del self._static_ball_hits[key]
+                    last_seen_map.pop(key, None)
+        return kept
 
     def detect_players(self, frame) -> list[PlayerCapsule]:
         """
@@ -174,10 +355,10 @@ class HoopDetector:
 
     def detect_ball_raw(self, frame, rim_focus_boxes=None, use_sahi: bool = False) -> list[list[float]]:
         raw_boxes = []
+        fh, fw = frame.shape[:2]
 
         # 1. Korb-Fokus-Tracking: If rim focus boxes provided, crop & run with high sensitivity
         if rim_focus_boxes:
-            fh, fw = frame.shape[:2]
             for box in rim_focus_boxes:
                 rx1, ry1, rx2, ry2 = box
                 rx1, ry1 = max(0, int(rx1)), max(0, int(ry1))
@@ -221,14 +402,16 @@ class HoopDetector:
                 except Exception:
                     pass
 
-        # 3. Standard full-frame YOLO detection (conf=0.18 for higher recall on balls)
+        # 3. Standard full-frame YOLO detection (conf=0.15 for higher recall on balls)
         if not raw_boxes:
-            results = self.model(frame, classes=[32], verbose=False, conf=0.18)
+            results = self.model(frame, classes=[32], verbose=False, conf=0.15)
             for r in results:
                 for rbox in r.boxes:
                     raw_boxes.append(rbox.xyxy[0].tolist())
 
-        # Deduplicate overlapping boxes
+        return self._dedup_boxes(raw_boxes)
+
+    def _dedup_boxes(self, raw_boxes: list[list[float]]) -> list[list[float]]:
         if len(raw_boxes) <= 1:
             return raw_boxes
 
@@ -249,7 +432,6 @@ class HoopDetector:
                     break
             if not is_dup:
                 deduped.append(b)
-
         return deduped
 
     def get_jersey_crop(self, frame, bbox):
@@ -272,24 +454,38 @@ class HoopDetector:
         if x2 <= x1 or y2 <= y1:
             return frame[0:0, 0:0]
 
-        # Heuristic: Jersey number is usually in the upper-middle part of the bbox
         h = y2 - y1
-        crop = frame[y1 + int(h*0.1): y1 + int(h*0.5), x1:x2]
+        crop = frame[y1 + int(h * 0.1): y1 + int(h * 0.5), x1:x2]
         return crop
 
     def detect_rims(self, frame) -> list[Rim]:
         """
-        Detects basketball hoops (class 1 in our custom model)
-        and returns Rim primitives.
+        Detects basketball hoops (class 1 in custom model, falling back to
+        backboard-anchored CV RimDetector when the custom model finds none).
         """
-        if self.hoop_model is None:
-            return []
-
-        results = self.hoop_model(frame, classes=[1], verbose=False, conf=0.35)
+        fh, fw = frame.shape[:2]
         detections = []
-        for r in results:
-            for box in r.boxes:
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                detections.append(bbox_to_rim(x1, y1, x2, y2))
-        return detections
 
+        if self.hoop_model is not None:
+            results = self.hoop_model(frame, classes=[1], verbose=False, conf=0.35)
+            for r in results:
+                for box in r.boxes:
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    bw, bh = x2 - x1, y2 - y1
+                    cy = (y1 + y2) / 2.0
+                    # Reject degenerate giant or floor-level boxes
+                    if bw <= fw * 0.35 and bh <= fh * 0.35 and cy <= fh * 0.60:
+                        detections.append(bbox_to_rim(x1, y1, x2, y2))
+
+        if not detections:
+            if (
+                self._cv_rim_detector is None
+                or self._cv_rim_detector.frame_w != fw
+                or self._cv_rim_detector.frame_h != fh
+            ):
+                self._cv_rim_detector = RimDetector(fw, fh, smoothing=0.45)
+            self._cv_rim_detector.detect(frame)
+            active = self._cv_rim_detector.get_active_rims()
+            detections = [rim for _, rim in active]
+
+        return detections

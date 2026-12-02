@@ -1,5 +1,5 @@
 # 🔄 Hoop-Stats Pipeline Optimization Report
-> **Generiert am:** 21.10.2026 21:27:14 UTC  
+> **Generiert am:** 02.12.2026 18:44:12 UTC  
 > **Status:** 🟡 Baseline bereits optimal
 
 ---

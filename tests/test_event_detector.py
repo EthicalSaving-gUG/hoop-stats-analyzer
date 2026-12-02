@@ -419,3 +419,47 @@ def test_five_seconds_closely_guarded():
     assert player.turnovers_five_seconds == 1
 
 
+def test_uncalibrated_panning_mode_suppresses_homography_violations():
+    """With calibrated_court=False, global homography violations must not trigger false turnovers."""
+    registry = PlayerRegistry(roster_home=["7"])
+    detector = EventDetector(
+        frame_w=1280,
+        frame_h=720,
+        player_registry=registry,
+        fps=30.0,
+        calibrated_court=False,
+    )
+    teams = {"1": "home"}
+    registry.register_track(1, team="home")
+    # Put player outside default 28x15 homography corners and stationary for >8s
+    p1 = create_player(1, 20.0, 20.0, h=80.0)
+    p1.meter_pos = Point2D(-5.0, -5.0)
+    ball = Ball(center=Point2D(20.0, 20.0), radius=10)
+
+    evts_all = []
+    for f in range(1, 260):
+        evts_all.extend(detector.update([ball], {1: p1}, frame_idx=f, player_teams=teams))
+
+    forbidden = {"PLAYER_OUT_OF_BOUNDS", "BACKCOURT_VIOLATION", "THREE_SECONDS_VIOLATION", "EIGHT_SECONDS_VIOLATION"}
+    assert not any(e["type"] in forbidden for e in evts_all)
+
+
+def test_traveling_distance_uses_consistent_meter_units():
+    """Step meter_pos must never mix pixel coordinates (~500px) with meters causing 1000m deltas."""
+    registry = PlayerRegistry(roster_home=["20"])
+    detector = EventDetector(frame_w=1280, frame_h=720, player_registry=registry, fps=30.0)
+    teams = {"1": "home"}
+    registry.register_track(1, team="home")
+
+    # Small normal 0.8m displacement across court (pixels move by 45px, meters move by 0.8m)
+    p_start = create_player(1, 500.0, 300.0, h=80.0)
+    p_start.meter_pos = Point2D(10.0, 7.0)
+    p_next = create_player(1, 545.0, 300.0, h=80.0)
+    p_next.meter_pos = Point2D(10.8, 7.0)
+    detector.update([Ball(center=Point2D(500.0, 300.0), radius=10)], {1: p_start}, frame_idx=1, player_teams=teams)
+    evts = detector.update([Ball(center=Point2D(545.0, 300.0), radius=10)], {1: p_next}, frame_idx=10, player_teams=teams)
+
+    assert not any(e["type"] == "TRAVELING" for e in evts)
+    assert detector.handler_accumulated_dist_m < 1.5
+
+

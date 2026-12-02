@@ -21,7 +21,6 @@ const EXAMPLE_PROMPTS = [
 
 function GroundingReview({ onBack }) {
   const [file, setFile] = useState(null);
-  const [previewUrl, setPreviewUrl] = useState('');
   const [query, setQuery] = useState('basketball rim');
   const [task, setTask] = useState('ground_multi');
   const [mode, setMode] = useState('hybrid');
@@ -45,15 +44,14 @@ function GroundingReview({ onBack }) {
     return () => { cancelled = true; };
   }, []);
 
+  const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : ''), [file]);
+
   useEffect(() => {
-    if (!file) {
-      setPreviewUrl('');
+    if (!previewUrl) {
       return undefined;
     }
-    const nextUrl = URL.createObjectURL(file);
-    setPreviewUrl(nextUrl);
-    return () => URL.revokeObjectURL(nextUrl);
-  }, [file]);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const scale = useMemo(() => {
     if (!result?.width || !result?.height) return { x: 1, y: 1 };

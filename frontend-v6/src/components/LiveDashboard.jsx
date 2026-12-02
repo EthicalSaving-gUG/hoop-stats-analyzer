@@ -224,10 +224,13 @@ const BiometricsCanvas = ({ poseModel, mesh, skeleton }) => {
 const LiveDashboard = ({ onStop }) => {
     const [state, setState] = useState(null);
     const [isListening, setIsListening] = useState(false);
-    const [speechSupported, setSpeechSupported] = useState(false);
+    const [speechSupported] = useState(
+        () => typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+    );
     const [lastTranscript, setLastTranscript] = useState('');
     const [voiceFeedback, setVoiceFeedback] = useState('');
-    const [recognition, setRecognition] = useState(null);
+    const recognitionRef = React.useRef(null);
+    const isListeningRef = React.useRef(false);
     const [highlights, setHighlights] = useState([]);
     const [loadingHighlights, setLoadingHighlights] = useState(false);
 
@@ -261,7 +264,6 @@ const LiveDashboard = ({ onStop }) => {
     useEffect(() => {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SpeechRecognition) {
-            setSpeechSupported(true);
             const rec = new SpeechRecognition();
             rec.continuous = true;
             rec.interimResults = false;
@@ -314,24 +316,33 @@ const LiveDashboard = ({ onStop }) => {
             };
 
             rec.onend = () => {
-                if (isListening) {
-                    try { rec.start(); } catch (e) { /* ignore recorder restart errors */ }
+                if (isListeningRef.current) {
+                    try { rec.start(); } catch { /* ignore recorder restart errors */ }
                 }
             };
 
-            setRecognition(rec);
+            recognitionRef.current = rec;
+            return () => {
+                isListeningRef.current = false;
+                try { rec.stop(); } catch { /* ignore stop errors on unmount */ }
+                recognitionRef.current = null;
+            };
         }
-    }, [isListening]);
+        return undefined;
+    }, []);
 
     const toggleListening = () => {
-        if (!recognition) return;
+        const rec = recognitionRef.current;
+        if (!rec) return;
         if (isListening) {
-            recognition.stop();
+            isListeningRef.current = false;
+            rec.stop();
             setIsListening(false);
             setVoiceFeedback('');
         } else {
             setVoiceFeedback('Mikrofon aktiv...');
-            recognition.start();
+            isListeningRef.current = true;
+            rec.start();
             setIsListening(true);
         }
     };

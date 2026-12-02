@@ -51,7 +51,7 @@ DEFAULT_MATCHES_SCHEDULE = [
     {"spt": 1, "date": "11.10.2026", "home_away": "Heim", "opponent": "SV Kürnach BasketWalls", "sbu_score": 57, "opp_score": 50, "has_app_data": True},
     {"spt": 2, "date": "17.10.2026", "home_away": "Ausw.", "opponent": "SG Oerlenbach/Ebenhausen 2", "sbu_score": 55, "opp_score": 49, "has_app_data": True},
     {"spt": 3, "date": "25.10.2026", "home_away": "Heim", "opponent": "TB Arnstein 2", "sbu_score": None, "opp_score": None, "has_app_data": False},
-    {"spt": 4, "date": "14.11.2026", "home_away": "Ausw.", "opponent": "TSV Brendlorenzen", "sbu_score": None, "opp_score": None, "has_app_data": False},
+    {"spt": 4, "date": "14.11.2026", "home_away": "Ausw.", "opponent": "TSV Brendlorenzen", "sbu_score": 67, "opp_score": 69, "has_app_data": True},
     {"spt": 5, "date": "22.11.2026", "home_away": "Heim", "opponent": "TG Kitzingen", "sbu_score": None, "opp_score": None, "has_app_data": False},
     {"spt": 6, "date": "06.12.2026", "home_away": "Heim", "opponent": "TSV Grombühl 2", "sbu_score": None, "opp_score": None, "has_app_data": False},
     {"spt": 7, "date": "11.12.2026", "home_away": "Ausw.", "opponent": "SF Waschküch Würzburg", "sbu_score": None, "opp_score": None, "has_app_data": False},

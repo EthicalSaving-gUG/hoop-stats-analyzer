@@ -31,7 +31,8 @@ class EventDetector:
                  player_registry: Optional[PlayerRegistry] = None,
                  fps: float = 30.0,
                  traveling_dist_m: float = 2.6,
-                 possession_radius_px: float = 85.0):
+                 possession_radius_px: float = 85.0,
+                 calibrated_court: bool = True):
         self.frame_w = frame_w
         self.frame_h = frame_h
         self.geometry = court_geometry
@@ -39,6 +40,7 @@ class EventDetector:
         self.fps = fps
         self.traveling_dist_m = traveling_dist_m
         self.possession_radius_px = possession_radius_px
+        self.calibrated_court = calibrated_court
 
         # Possession state
         self.current_handler_id: Optional[int] = None
@@ -46,9 +48,12 @@ class EventDetector:
         self.possession_start_frame: int = 0
         self.handler_start_pos: Optional[Tuple[float, float]] = None
         self.handler_last_pos: Optional[Tuple[float, float]] = None
+        self.handler_last_meter_pos: Optional[Tuple[float, float]] = None
         self.handler_accumulated_dist_m: float = 0.0
         self.dribble_bounces: int = 0
         self.last_ball_y: Optional[float] = None
+        self.last_ball_center: Optional[Point2D] = None
+        self.last_ball_frame: int = -1
         self.ball_is_descending: bool = False
 
         # Pass tracking state
@@ -70,6 +75,7 @@ class EventDetector:
         # Step-based Traveling & Ball Handling state (FIBA Art. 24 & 25)
         self.steps_since_gather: int = 0
         self.last_step_plant_pos: Optional[Tuple[float, float]] = None
+        self.last_step_plant_is_meter: bool = False
         self.dribble_state: str = "none"  # "none", "dribbling", "gathered"
         self.last_bounce_frame: int = 0
         self.stride_threshold_m: float = 0.65  # Discrete step stride threshold
@@ -108,7 +114,20 @@ class EventDetector:
         if not balls or not player_capsules:
             return events
 
+        # Ball continuity filtering (rejects false-positive jumps across court)
         ball = balls[0]
+        if len(balls) > 1 or (self.last_ball_center is not None and (frame_idx - self.last_ball_frame) <= 15):
+            if self.last_ball_center is not None:
+                valid_balls = [b for b in balls if b.center.distance_to(self.last_ball_center) < 280.0]
+                if valid_balls:
+                    ball = min(valid_balls, key=lambda b: b.center.distance_to(self.last_ball_center))
+                else:
+                    ball = min(
+                        balls,
+                        key=lambda b: min(b.center.distance_to(p.center) for p in player_capsules.values()),
+                    )
+        self.last_ball_center = ball.center
+        self.last_ball_frame = frame_idx
         ball_pos = (ball.center.x, ball.center.y)
 
         # ── 1. Find Closest Player to Ball ─────────────────────────────────
@@ -130,6 +149,8 @@ class EventDetector:
         if is_near_player and closest_pid is not None:
             cap = player_capsules[closest_pid]
             p_pos = (cap.center.x, cap.center.y)
+            use_meters = bool(self.geometry and cap.meter_pos and self.calibrated_court)
+            m_pos = (cap.meter_pos.x, cap.meter_pos.y) if use_meters else None
             p_team = player_teams.get(str(closest_pid), "home")
 
             # Check if possession is starting or continuing
@@ -140,7 +161,13 @@ class EventDetector:
                 self.possession_start_frame = frame_idx
                 self.handler_start_pos = p_pos
                 self.handler_last_pos = p_pos
-                self.last_step_plant_pos = p_pos
+                self.handler_last_meter_pos = m_pos
+                if m_pos is not None:
+                    self.last_step_plant_pos = m_pos
+                    self.last_step_plant_is_meter = True
+                else:
+                    self.last_step_plant_pos = p_pos
+                    self.last_step_plant_is_meter = False
                 self.steps_since_gather = 0
                 self.dribble_state = "none"
                 self.handler_accumulated_dist_m = 0.0
@@ -153,16 +180,21 @@ class EventDetector:
             possession_len = frame_idx - self.possession_start_frame
 
             if self.current_handler_id == closest_pid and self.handler_last_pos:
-                # Track player movement displacement & discrete step cadence (FIBA Art. 25)
-                if self.geometry and cap.meter_pos:
-                    dist_m = math.hypot(cap.meter_pos.x - self.handler_last_pos[0],
-                                        cap.meter_pos.y - self.handler_last_pos[1])
+                # Track player movement displacement & discrete step cadence in consistent units
+                if m_pos is not None and self.handler_last_meter_pos is not None:
+                    dist_m = math.hypot(m_pos[0] - self.handler_last_meter_pos[0],
+                                        m_pos[1] - self.handler_last_meter_pos[1])
+                    if dist_m > 1.8:
+                        dist_m = 0.0  # Reject homography / ID switch outlier
+                    self.handler_last_meter_pos = m_pos
                 else:
                     h_px = max(40.0, cap.height)
                     scale_m_per_px = 1.85 / h_px
                     dx = p_pos[0] - self.handler_last_pos[0]
                     dy = p_pos[1] - self.handler_last_pos[1]
                     dist_m = math.hypot(dx, dy) * scale_m_per_px
+                    if m_pos is not None:
+                        self.handler_last_meter_pos = m_pos
 
                 if dist_m > 0.02:
                     self.handler_accumulated_dist_m += dist_m
@@ -171,20 +203,30 @@ class EventDetector:
 
                 # Discrete Step Count Tracking (Gather Step 0 -> Step 1 Pivot -> Step 2 -> Step 3 Violation)
                 if self.last_step_plant_pos:
-                    if self.geometry and cap.meter_pos:
-                        step_dist_m = math.hypot(cap.meter_pos.x - self.last_step_plant_pos[0],
-                                                 cap.meter_pos.y - self.last_step_plant_pos[1])
-                    else:
+                    if m_pos is not None and self.last_step_plant_is_meter:
+                        step_dist_m = math.hypot(m_pos[0] - self.last_step_plant_pos[0],
+                                                 m_pos[1] - self.last_step_plant_pos[1])
+                    elif m_pos is None and not self.last_step_plant_is_meter:
                         h_px = max(40.0, cap.height)
                         scale_m_per_px = 1.85 / h_px
                         step_dist_m = math.hypot(p_pos[0] - self.last_step_plant_pos[0],
                                                  p_pos[1] - self.last_step_plant_pos[1]) * scale_m_per_px
+                    else:
+                        # Unit basis switched mid-possession; reset plant cleanly
+                        step_dist_m = 0.0
+                        self.last_step_plant_pos = m_pos if m_pos is not None else p_pos
+                        self.last_step_plant_is_meter = m_pos is not None
 
                     # A discrete foot plant occurs when displacement exceeds stride threshold (~0.65m)
-                    if step_dist_m >= self.stride_threshold_m:
+                    if step_dist_m >= self.stride_threshold_m and step_dist_m < 3.0:
                         if self.dribble_state != "dribbling":
                             self.steps_since_gather += 1
-                        self.last_step_plant_pos = (cap.meter_pos.x, cap.meter_pos.y) if (self.geometry and cap.meter_pos) else p_pos
+                        if m_pos is not None:
+                            self.last_step_plant_pos = m_pos
+                            self.last_step_plant_is_meter = True
+                        else:
+                            self.last_step_plant_pos = p_pos
+                            self.last_step_plant_is_meter = False
 
                 # Track ball vertical oscillation (dribble bounce)
                 if self.last_ball_y is not None:
@@ -227,7 +269,12 @@ class EventDetector:
                 if self.dribble_state == "dribbling" and (frame_idx - self.last_bounce_frame) > int(self.fps * 0.45):
                     self.dribble_state = "gathered"
                     self.steps_since_gather = 0  # Gather step 0 established upon termination
-                    self.last_step_plant_pos = (cap.meter_pos.x, cap.meter_pos.y) if (self.geometry and cap.meter_pos) else p_pos
+                    if m_pos is not None:
+                        self.last_step_plant_pos = m_pos
+                        self.last_step_plant_is_meter = True
+                    else:
+                        self.last_step_plant_pos = p_pos
+                        self.last_step_plant_is_meter = False
 
                 # Check for Traveling (Schrittfehler, FIBA Art. 25)
                 # Player takes >= 3 discrete steps after ball gathering without releasing shot/pass/dribble,
@@ -268,9 +315,10 @@ class EventDetector:
                     print(f"  🚨 [EVENT] {evt['description']}")
 
             # ── 2b. Floor Contact Violations (FIBA Art. 23, 26, 30) ────────
+            # Only apply global court-coordinate violations when the court homography is calibrated.
             target_basket = self.home_attacking_basket if p_team == "home" else (1 - self.home_attacking_basket)
             floor_status = None
-            if self.geometry and hasattr(self.geometry, "evaluate_player_floor_status"):
+            if self.calibrated_court and self.geometry and hasattr(self.geometry, "evaluate_player_floor_status"):
                 floor_status = self.geometry.evaluate_player_floor_status(cap, attacking_basket=target_basket)
 
             # A. Out of Bounds on Ball Handler (FIBA Art. 23)
@@ -278,10 +326,10 @@ class EventDetector:
             is_oob = False
             if floor_status:
                 is_oob = floor_status["is_out_of_bounds"]
-            elif self.geometry and hasattr(self.geometry, "is_out_of_bounds"):
+            elif self.calibrated_court and self.geometry and hasattr(self.geometry, "is_out_of_bounds"):
                 m_pos = self.geometry.pixel_to_meter(cap.ground_contact.x, cap.ground_contact.y)
                 is_oob = self.geometry.is_out_of_bounds(m_pos[0], m_pos[1])
-            else:
+            elif self.calibrated_court:
                 gc = cap.ground_contact
                 is_oob = (gc.x < 35 or gc.x > (self.frame_w - 35) or gc.y > (self.frame_h - 25))
 
@@ -379,7 +427,7 @@ class EventDetector:
             is_in_backcourt = False
             if floor_status:
                 is_in_backcourt = floor_status["touches_backcourt"] or floor_status["touches_centerline"]
-            elif self.geometry and hasattr(self.geometry, "is_backcourt"):
+            elif self.calibrated_court and self.geometry and hasattr(self.geometry, "is_backcourt"):
                 m_pos = self.geometry.pixel_to_meter(cap.ground_contact.x, cap.ground_contact.y)
                 is_in_backcourt = self.geometry.is_backcourt(m_pos[0], m_pos[1], target_basket)
 

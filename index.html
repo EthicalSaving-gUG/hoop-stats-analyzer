@@ -1590,6 +1590,16 @@
                             </div>
                             <span class="text-xs px-2.5 py-1 rounded-lg bg-cyan-950 border border-cyan-800 text-cyan-300 font-bold group-hover:bg-cyan-900 shrink-0">Laden ▶</span>
                         </button>
+                        <button type="button" onclick="loadVideoFromUrl('https://www.swisstransfer.com/dl/01a20814-cbfc-7574-adaa-8dd8b031a3d3'); closeVideoUrlModal();" class="flex items-center justify-between p-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-500 text-left transition group">
+                            <div class="min-w-0 pr-2">
+                                <div class="text-xs font-bold text-white group-hover:text-cyan-400 flex items-center gap-1.5">
+                                    <span>🏀 SpT 5: SB Uffenheim vs. TG Kitzingen</span>
+                                    <span class="text-[10px] px-1.5 py-0.2 rounded bg-amber-950 text-amber-400 border border-amber-800">5.7 GB HD Stream</span>
+                                </div>
+                                <div class="text-[10px] text-slate-400 font-mono truncate">swisstransfer.com/dl/01a20814-cbfc-7574-adaa-8dd8b031a3d3</div>
+                            </div>
+                            <span class="text-xs px-2.5 py-1 rounded-lg bg-cyan-950 border border-cyan-800 text-cyan-300 font-bold group-hover:bg-cyan-900 shrink-0">Laden ▶</span>
+                        </button>
                     </div>
                 </div>
 
@@ -2563,8 +2573,8 @@
             for (let i = 5; i <= 14; i++) {
 
                 state.matches[i] = { mode: 'variante_b', score_sbu: null, score_opp: null, sums: {}, protocol: [] };
-
             }
+            state.matches[5].video_url = 'https://www.swisstransfer.com/dl/01a20814-cbfc-7574-adaa-8dd8b031a3d3';
 
         }
 
