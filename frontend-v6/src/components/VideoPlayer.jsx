@@ -1,8 +1,8 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Play, Pause, SkipBack, SkipForward, FastForward, Maximize, Settings } from 'lucide-react';
+import { Camera, Play, Pause, SkipBack, SkipForward, FastForward, Maximize } from 'lucide-react';
 
-const VideoPlayer = ({ videoUrl }) => {
+const VideoPlayer = ({ videoUrl, onCaptureFrame }) => {
     const videoRef = useRef(null);
     const [isPlaying, setIsPlaying] = useState(false);
     const [progress, setProgress] = useState(0);
@@ -10,6 +10,30 @@ const VideoPlayer = ({ videoUrl }) => {
     const [duration, setDuration] = useState('00:00');
     const [playbackRate, setPlaybackRate] = useState(1);
     const [showSettings, setShowSettings] = useState(false);
+
+    const togglePlay = useCallback(() => {
+        const video = videoRef.current;
+        if (!video) return;
+
+        setIsPlaying((wasPlaying) => {
+            if (wasPlaying) {
+                video.pause();
+            } else {
+                video.play();
+            }
+            return !wasPlaying;
+        });
+    }, []);
+
+    const stepFrame = useCallback((direction) => {
+        const video = videoRef.current;
+        if (!video) return;
+
+        const frameTime = 1 / 30;
+        video.currentTime += direction * frameTime;
+        video.pause();
+        setIsPlaying(false);
+    }, []);
 
     useEffect(() => {
         const handleKeyDown = (e) => {
@@ -33,7 +57,7 @@ const VideoPlayer = ({ videoUrl }) => {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isPlaying]);
+    }, [stepFrame, togglePlay]);
 
     const formatTime = (timeInSeconds) => {
         if (isNaN(timeInSeconds)) return '00:00';
@@ -55,30 +79,9 @@ const VideoPlayer = ({ videoUrl }) => {
         setDuration(formatTime(videoRef.current.duration));
     };
 
-    const togglePlay = () => {
-        if (!videoRef.current) return;
-        if (isPlaying) {
-            videoRef.current.pause();
-        } else {
-            videoRef.current.play();
-        }
-        setIsPlaying(!isPlaying);
-    };
-
     const skipTime = (seconds) => {
         if (!videoRef.current) return;
         videoRef.current.currentTime += seconds;
-    };
-
-    const stepFrame = (direction) => {
-        if (!videoRef.current) return;
-        // Assume 30fps for frame stepping
-        const frameTime = 1 / 30;
-        videoRef.current.currentTime += direction * frameTime;
-        if (isPlaying) {
-            videoRef.current.pause();
-            setIsPlaying(false);
-        }
     };
 
     const handleSeek = (e) => {
@@ -100,6 +103,14 @@ const VideoPlayer = ({ videoUrl }) => {
         if (videoRef.current.requestFullscreen) {
             videoRef.current.requestFullscreen();
         }
+    };
+
+    const captureFrame = () => {
+        if (!videoRef.current || !onCaptureFrame) return;
+        onCaptureFrame({
+            videoUrl,
+            timestamp: videoRef.current.currentTime || 0,
+        });
     };
 
     return (
@@ -162,6 +173,11 @@ const VideoPlayer = ({ videoUrl }) => {
                     </div>
 
                     <div className="flex items-center gap-4 relative">
+                        {onCaptureFrame && (
+                            <button onClick={captureFrame} disabled={!videoUrl} className="text-slate-300 hover:text-white transition disabled:opacity-50" title="Frame fuer Grounding extrahieren">
+                                <Camera className="w-5 h-5" />
+                            </button>
+                        )}
                         <div className="relative">
                             <button 
                                 onClick={() => setShowSettings(!showSettings)} 

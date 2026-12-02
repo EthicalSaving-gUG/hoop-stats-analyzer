@@ -12,10 +12,14 @@ env/
 .pytest_cache/
 .coverage
 htmlcov/
+*.log
 
 # User data
 uploads/
-results/
+results/*
+!results/*.json
+!results/*.md
+results/vectors3d*.json
 tests/test_fast.mp4
 tests/test_slow.mp4
 
@@ -27,3 +31,11 @@ Thumbs.db
 *.pt
 node_modules/
 output_stats.json
+models/
+runs/
+*_openvino_model/
+
+# Graphify local caches
+graphify-out/.graphify_python
+graphify-out/cache/
+

@@ -1,6 +1,6 @@
 import pytest
 from hoop_stats.shot_tracker import ShotTracker
-from hoop_stats.primitives import Ball, Point2D, PlayerCapsule
+from hoop_stats.primitives import Ball, Point2D, PlayerCapsule, Rim
 
 @pytest.fixture
 def detector():
@@ -202,3 +202,98 @@ class TestHalftimeSwap:
         assert "away_pts" in totals
         assert "sides_swapped" in totals
         assert totals["sides_swapped"] is False
+
+    def test_takeoff_floor_contact_determines_three_vs_two_pointer(self):
+        """FIBA Art. 16.2.3: Shot value is determined by shooter's takeoff floor contact."""
+        from hoop_stats.geometry import CourtGeometry
+        geo = CourtGeometry(config_path="non_existent.json")
+        # Calibrate homography from 1280x720 video space to FIBA 28.0m x 15.0m court space
+        video_pts = [(0, 0), (1280, 0), (1280, 720), (0, 720)]
+        court_pts = [(0.0, 0.0), (28.0, 0.0), (28.0, 15.0), (0.0, 15.0)]
+        geo.set_homography(video_pts, court_pts)
+
+        detector = ShotTracker(frame_w=1280, frame_h=720, court_geometry=geo)
+
+        # 1. Shooter 1 takes off from behind 3pt line:
+        # Court meter (19.0m, 7.5m) -> pixel (19.0/28*1280 ≈ 868.57, 7.5/15*720 = 360.0)
+        px, py = 868.57, 360.0
+        p_three = _make_capsule(px=px, py=py, mx=19.0, my=7.5, obj_id=1, width=30)
+        capsules_3 = {1: p_three}
+
+        # Upward ball movement simulating 3pt shot release near shooter
+        for i in range(5):
+            b = _make_ball(x=px - i*10, y=py - 20 - i*20)
+            detector.update([b], capsules_3, frame_idx=i)
+
+        assert len(detector.active_shots) == 1
+        active_shot = detector.active_shots[0]
+        assert "three" in active_shot["zone"].lower()
+
+        # Score the 3pt shot into right rim
+        rim = detector.rims[1]
+        evts = detector.update([_make_ball(rim.center.x, rim.center.y)], capsules_3, frame_idx=10)
+        assert len(evts) == 1
+        assert evts[0]["points"] == 3
+        assert evts[0]["type"] == "SHOT_MAKE"
+
+    def test_stale_active_shot_expires_instead_of_blocking(self):
+        """An uncompleted rising shot expires after 3.5s so subsequent shots can still be detected."""
+        tracker = ShotTracker(frame_w=1280, frame_h=720, fps=30.0, calibrated_court=False)
+        rim = Rim(center=Point2D(860.0, 120.0), radius=15.0)
+        tracker.update_rims([rim])
+        p1 = _make_capsule(px=780.0, py=320.0, mx=18.0, my=7.5, obj_id=1)
+        caps = {1: p1}
+
+        for i in range(6):
+            tracker.update([_make_ball(780.0 - i * 4, 280.0 - i * 16)], caps, frame_idx=i)
+        assert len(tracker.active_shots) == 1
+
+        # After 4 seconds (> 3.5s = 105 frames) with no completion, stale active shot is cleared
+        tracker.update([_make_ball(600.0, 340.0)], caps, frame_idx=120)
+        assert len(tracker.active_shots) == 0
+
+    def test_visible_rim_indices_overrides_offscreen_default_hoop(self):
+        """When only one panning rim is visible, shot targets that visible rim, not off-screen rim 0."""
+        tracker = ShotTracker(frame_w=1280, frame_h=720, fps=30.0, calibrated_court=False)
+        right_rim = Rim(center=Point2D(860.0, 120.0), radius=15.0)
+        tracker.update_rims([right_rim])  # sets visible_rim_indices = {1}
+        assert tracker.visible_rim_indices == {1}
+
+        p1 = _make_capsule(px=350.0, py=340.0, mx=7.5, my=7.5, obj_id=1)
+        caps = {1: p1}
+        for i in range(5):
+            tracker.update([_make_ball(350.0 + i * 5, 290.0 - i * 16)], caps, frame_idx=i)
+        assert len(tracker.active_shots) == 1
+        assert tracker.active_shots[0]["target_hoop"] == 1
+
+    def test_net_exit_corridor_counts_made_shot_across_occlusion(self):
+        """A shot disappearing briefly above the rim and emerging vertically from the net scores MADE."""
+        tracker = ShotTracker(frame_w=1280, frame_h=720, fps=30.0, calibrated_court=False)
+        left_rim = Rim(center=Point2D(285.0, 91.0), radius=17.0)
+        tracker.update_rims([left_rim])
+        p1 = _make_capsule(px=430.0, py=310.0, mx=6.0, my=7.5, obj_id=1)
+        caps = {1: p1}
+
+        arc = [(430, 95), (415, 78), (385, 52), (359, 37), (326, 38)]
+        for i, (bx, by) in enumerate(arc):
+            tracker.update([_make_ball(bx, by, r=8)], caps, frame_idx=i * 5)
+        assert len(tracker.active_shots) == 1
+
+        evts = tracker.update([_make_ball(290.0, 135.0, r=6)], caps, frame_idx=35)
+        assert len(evts) == 1
+        assert evts[0]["type"] == "SHOT_MAKE"
+
+    def test_non_rim_pass_is_not_logged_as_missed_shot(self):
+        """A rising pass that never enters the rim zone is cleared quietly instead of logging SHOT_MISS."""
+        tracker = ShotTracker(frame_w=1280, frame_h=720, fps=30.0, calibrated_court=False)
+        right_rim = Rim(center=Point2D(920.0, 100.0), radius=15.0)
+        tracker.update_rims([right_rim])
+        p1 = _make_capsule(px=500.0, py=340.0, mx=12.0, my=7.5, obj_id=1)
+        caps = {1: p1}
+
+        for i, (bx, by) in enumerate([(500, 310), (520, 290), (540, 270), (560, 250), (580, 235)]):
+            tracker.update([_make_ball(bx, by)], caps, frame_idx=i * 5)
+        evts = tracker.update([_make_ball(620.0, 310.0)], caps, frame_idx=40)
+        assert evts == []
+        assert len(tracker.completed_shots) == 0
+

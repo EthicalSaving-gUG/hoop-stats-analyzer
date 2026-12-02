@@ -4,7 +4,7 @@ import { UploadCloud, Play, Square, Activity, Cpu } from 'lucide-react';
 import * as ort from 'onnxruntime-web';
 import { PoseLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 
-ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/';
+ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 
 const ClientAIBenchmark = ({ onBack }) => {
     const [status, setStatus] = useState('models_unloaded'); // models_unloaded, loading, ready, running
@@ -46,7 +46,7 @@ const ClientAIBenchmark = ({ onBack }) => {
             // 2. Load MediaPipe Pose
             console.log("Loading MediaPipe Pose...");
             const vision = await FilesetResolver.forVisionTasks(
-                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+                "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm"
             );
             
             poseLandmarker.current = await PoseLandmarker.createFromOptions(vision, {
@@ -77,7 +77,6 @@ const ClientAIBenchmark = ({ onBack }) => {
 
     // Preprocessing for YOLO (640x640)
     const preprocess = (canvas) => {
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
         // Draw image stretched to 640x640
         const tempCanvas = document.createElement('canvas');
         tempCanvas.width = 640;
@@ -97,7 +96,7 @@ const ClientAIBenchmark = ({ onBack }) => {
         return new ort.Tensor('float32', float32Data, [1, 3, 640, 640]);
     };
 
-    const processFrame = async (now, metadata) => {
+    const processFrame = async (now) => {
         if (!videoRef.current || !canvasRef.current || status !== 'running') return;
         
         const video = videoRef.current;
