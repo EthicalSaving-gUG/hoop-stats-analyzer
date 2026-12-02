@@ -9,8 +9,8 @@ from .base_agent import BaseAgent
 class RefereeAgent(BaseAgent):
     AGENT_NAME = "referee"
 
-    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, **kwargs):
-        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=5, **kwargs)
+    def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, *, tick_rate=5, **kwargs):
+        super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=tick_rate, **kwargs)
         self._last_checked_event_count = 0
         self._alerted_violations = set()
         self._whistle_count = 0
