@@ -49,11 +49,30 @@ DEFAULT_CALIBRATION = {
     "real": [[0, 0], [28, 0], [0, 15], [28, 15]],
 }
 
+DEFAULT_ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "https://ethicalsaving-gug.github.io",
+]
+
+
+def _get_allowed_origins() -> list[str]:
+    """Parse comma-separated ALLOWED_ORIGINS or fall back to trusted local/Pages origins."""
+    raw = os.getenv("ALLOWED_ORIGINS", "").strip()
+    if not raw:
+        return list(DEFAULT_ALLOWED_ORIGINS)
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or list(DEFAULT_ALLOWED_ORIGINS)
+
+
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_get_allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )

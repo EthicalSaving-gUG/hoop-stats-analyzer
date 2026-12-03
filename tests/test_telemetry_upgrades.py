@@ -171,3 +171,82 @@ def test_camera_fusion_and_coordinate_smoothing():
     
     assert round(new_x, 2) == 5.09  # 0.7 * 5.0 + 0.3 * 5.3 = 3.5 + 1.59 = 5.09
     assert round(new_y, 2) == 5.03  # 0.7 * 5.0 + 0.3 * 5.1 = 3.5 + 1.53 = 5.03
+
+
+def test_scoresheet_substitution_flicker_tolerance():
+    gs = GameState()
+    gs.append_event("referee_signals", "REFEREE_SIGNAL", {"signal": "Substitution (FIBA)"}, frame_ref=0)
+    assert gs.is_substitution_window_open is True
+    agent = ScoresheetAgent(gs, None, flicker_threshold=2)
+
+    # Frame 0: initial players register silently (no false sub-in events on game start)
+    agent._update_substitutions({"1001", "1002"}, frame_idx=0)
+    assert [e for e in gs.events if e.event_type.startswith("OFFICIAL_SUB")] == []
+
+    # Frames 1-2: brief tracking flicker of 1002 within threshold (<= 2) does not trigger sub-out/sub-in
+    agent._update_substitutions({"1001"}, frame_idx=1)
+    agent._update_substitutions({"1001"}, frame_idx=2)
+    agent._update_substitutions({"1001", "1002"}, frame_idx=3)
+    assert [e for e in gs.events if e.event_type.startswith("OFFICIAL_SUB")] == []
+
+    # Frames 4-6: 3 missed frames (> 2 threshold) logs OFFICIAL_SUB_OUT
+    agent._update_substitutions({"1001"}, frame_idx=4)
+    agent._update_substitutions({"1001"}, frame_idx=5)
+    agent._update_substitutions({"1001"}, frame_idx=6)
+    sub_outs = [e for e in gs.events if e.event_type == "OFFICIAL_SUB_OUT"]
+    assert len(sub_outs) == 1
+    assert sub_outs[0].data["player_id"] == "1002"
+
+
+def test_defensive_three_seconds_nba_unguarded_vs_guarded():
+    from hoop_stats.basketball_rules import NBA_RULES
+
+    gs = GameState(rules=NBA_RULES)
+    gs.fps = 30.0
+    gs.game_clock_running = True
+    gs.possession = "home"
+    referee = RefereeAgent(gs, None)
+    assert referee._geometry.get_zone(2.0, 3.0) == "paint"
+
+    # Guarded defender (within 1.5m of home offensive player in paint) should NOT trigger
+    gs.court_tracking = {
+        "ball": [2.9, 3.0],
+        "players": {
+            "1001": {"team": "home", "pos": [2.8, 3.0]},
+            "1002": {"team": "away", "pos": [2.0, 3.0]},
+        },
+    }
+    referee.process_frame("cam1", None, 0)
+    referee.process_frame("cam1", None, 100)
+    assert [e for e in gs.events if e.event_type == "DEFENSIVE_3_SECONDS"] == []
+
+    # Unguarded defender (> 1.5m from offense, which retains ball) in paint for > 3s SHOULD trigger
+    gs.court_tracking["ball"] = [7.1, 3.0]
+    gs.court_tracking["players"]["1001"]["pos"] = [7.0, 3.0]
+    referee.process_frame("cam1", None, 110)
+    referee.process_frame("cam1", None, 210)
+    events = [e for e in gs.events if e.event_type == "DEFENSIVE_3_SECONDS"]
+    assert len(events) == 1
+    assert events[0].data["player_id"] == "1002"
+    assert events[0].data["duration"] > 3.0
+
+
+def test_downsample_densepose_labels_matches_scalar_math():
+    import math
+    import numpy as np
+    from hoop_stats.agents.pose_agent import downsample_densepose_labels
+
+    labels = np.zeros((12, 12), dtype=np.int32)
+    labels[0, 6] = 3
+    labels[6, 0] = 7
+    labels[2, 2] = 9  # not sampled with stride=6
+
+    bbox = [100.0, 50.0, 220.0, 290.0]
+    frame_shape = (720, 1280, 3)
+
+    expected = [
+        [round((100.0 + (6 / 12) * 120.0) / 1280, 4), round(50.0 / 720, 4), round(0.05 * math.sin(3), 4), 3],
+        [round(100.0 / 1280, 4), round((50.0 + (6 / 12) * 240.0) / 720, 4), round(0.05 * math.sin(7), 4), 7],
+    ]
+    assert downsample_densepose_labels(labels, bbox, frame_shape, stride=6) == expected
+    assert downsample_densepose_labels(np.zeros((0, 0)), bbox, frame_shape) == []

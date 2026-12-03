@@ -17,13 +17,55 @@ class ScoresheetAgent(BaseAgent):
     AGENT_NAME = "scoresheet"
 
     def __init__(self, game_state, stream_manager, camera_ids=None, audio_ids=None, *, tick_rate=10, **kwargs):
+        flicker_threshold = kwargs.pop("flicker_threshold", 30)
         super().__init__(game_state, stream_manager, camera_ids, audio_ids, tick_rate=tick_rate, **kwargs)
         self._detector = None
         self._geometry = None
         self._shot_tracker = None
         self._last_event_count = 0
         self._known_players = set()
+        self._missing_frames = {}
+        self._flicker_threshold = flicker_threshold
         self._fused_players = {}
+
+    def _update_substitutions(self, current_players: set, frame_idx: int) -> None:
+        """Tracks player entries and exits with missing-frame hysteresis against flicker."""
+        had_known_players = bool(self._known_players)
+
+        for pid in current_players:
+            self._missing_frames[pid] = 0
+
+        new_in = set()
+        for pid in current_players:
+            if pid not in self._known_players:
+                self._known_players.add(pid)
+                new_in.add(pid)
+
+        new_out = set()
+        for pid in list(self._known_players):
+            if pid not in current_players:
+                missed = self._missing_frames.get(pid, 0) + 1
+                if missed > self._flicker_threshold:
+                    self._known_players.remove(pid)
+                    self._missing_frames.pop(pid, None)
+                    new_out.add(pid)
+                else:
+                    self._missing_frames[pid] = missed
+
+        # Only log official substitutions when authorized; flicker within threshold stays silent.
+        if had_known_players and self.game_state.is_substitution_window_open:
+            for pid in new_in:
+                self.game_state.append_event(
+                    self.AGENT_NAME, "OFFICIAL_SUB_IN",
+                    {"player_id": pid}, frame_idx
+                )
+
+            for pid in new_out:
+                if len(new_out) < 3:  # avoid false triggers from camera glitches
+                    self.game_state.append_event(
+                        self.AGENT_NAME, "OFFICIAL_SUB_OUT",
+                        {"player_id": pid}, frame_idx
+                    )
 
     def on_start(self):
         self._detector = HoopDetector()
@@ -110,31 +152,9 @@ class ScoresheetAgent(BaseAgent):
                 if frame_idx - data["last_update"] < 150
             }
 
-        # Update GameState active players
+        # Update GameState active players and substitution events
         self.game_state.active_players = current_players
-
-        # Track substitutions
-        new_in = current_players - self._known_players
-        new_out = self._known_players - current_players
-
-        # Phase 8: Official Substitutions.
-        # Only log these if the referee authorized a substitution recently.
-        # Otherwise, we just silently update _known_players to fix tracking flickering.
-        if self._known_players and self.game_state.is_substitution_window_open:
-            for pid in new_in:
-                self.game_state.append_event(
-                    self.AGENT_NAME, "OFFICIAL_SUB_IN",
-                    {"player_id": pid}, frame_idx
-                )
-
-            for pid in new_out:
-                if len(new_out) < 3:  # avoid false triggers from camera glitches
-                    self.game_state.append_event(
-                        self.AGENT_NAME, "OFFICIAL_SUB_OUT",
-                        {"player_id": pid}, frame_idx
-                    )
-
-        self._known_players = current_players
+        self._update_substitutions(current_players, frame_idx)
 
         # Keep the meter-space telemetry separate from the slotted Ball primitives.
         ball_primitives = self._detector.detect_ball(frame)

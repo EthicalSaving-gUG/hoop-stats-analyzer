@@ -4,6 +4,7 @@ Watches for rule violations and flags warnings.
 Supports both FIBA 2024 and NBA 2024-25 rule sets.
 """
 from .base_agent import BaseAgent
+from ..geometry import CourtGeometry
 
 
 class RefereeAgent(BaseAgent):
@@ -15,6 +16,8 @@ class RefereeAgent(BaseAgent):
         self._alerted_violations = set()
         self._whistle_count = 0
         self._rules = game_state.rules  # FIBA or NBA
+        self._geometry = CourtGeometry()
+        self._paint_times = {}
 
         # AI Referee Pro State variables
         self._possession_player = None
@@ -291,12 +294,68 @@ class RefereeAgent(BaseAgent):
     def _check_defensive_three_seconds(self, frame, frame_idx):
         """
         NBA Rule: Defensive player cannot remain in the paint for > 3 seconds
-        without actively guarding an opponent. (Simplified detection placeholder)
+        without actively guarding an opponent, evaluated from fused court_tracking.
         """
-        # Full implementation would track each defender's time in the paint zone
-        # using player position data from the detector.
-        # For now, this is a placeholder that can be extended.
-        pass
+        gs = self.game_state
+        if not gs.game_clock_running:
+            self._paint_times.clear()
+            return
+
+        ct = getattr(gs, "court_tracking", None) or {}
+        players = ct.get("players", {})
+        if not players:
+            return
+
+        fps_raw = getattr(gs, "fps", getattr(self.stream_manager, "fps", 30.0))
+        fps = float(fps_raw) if isinstance(fps_raw, (int, float)) and fps_raw > 0 else 30.0
+        offense_team = gs.possession if gs.possession in ("home", "away") else None
+        offensive_positions = [
+            pdata["pos"]
+            for pdata in players.values()
+            if offense_team and pdata.get("team") == offense_team and pdata.get("pos")
+        ]
+
+        in_unguarded_paint = set()
+        for pid, pdata in players.items():
+            if pdata.get("team") == "Referee" or pdata.get("role") == "referee":
+                continue
+            team = pdata.get("team", "Unknown")
+            if offense_team and team == offense_team:
+                continue
+
+            pos = pdata.get("pos")
+            if not pos or len(pos) < 2:
+                continue
+            if self._geometry.get_zone(pos[0], pos[1]) != "paint":
+                continue
+
+            actively_guarding = any(
+                ((pos[0] - opos[0]) ** 2 + (pos[1] - opos[1]) ** 2) ** 0.5 <= 1.5
+                for opos in offensive_positions
+            )
+            if actively_guarding:
+                continue
+
+            pid_str = str(pid)
+            in_unguarded_paint.add(pid_str)
+            start_frame = self._paint_times.setdefault(pid_str, frame_idx)
+            duration = (frame_idx - start_frame) / fps
+            if duration > 3.0:
+                gs.append_event(
+                    self.AGENT_NAME,
+                    "DEFENSIVE_3_SECONDS",
+                    {
+                        "player_id": pid_str,
+                        "duration": round(duration, 1),
+                        "ruleset": self._rules.name,
+                    },
+                    frame_idx,
+                )
+                self._paint_times[pid_str] = frame_idx
+
+        for pid in list(self._paint_times.keys()):
+            if pid not in in_unguarded_paint:
+                del self._paint_times[pid]
 
     def _check_unsportsmanlike_disqualification(self, frame_idx):
         """

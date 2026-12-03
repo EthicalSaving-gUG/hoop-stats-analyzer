@@ -35,6 +35,37 @@ def calculate_angle(a, b, c):
         
     return angle
 
+
+def downsample_densepose_labels(labels, bbox, frame_shape, stride: int = 6) -> list:
+    """Vectorized downsampling of DensePose body-part labels to normalized 3D mesh points."""
+    labels_np = labels.detach().cpu().numpy() if hasattr(labels, "detach") else (
+        labels.numpy() if hasattr(labels, "numpy") else np.asarray(labels)
+    )
+    if labels_np.ndim != 2 or len(frame_shape) < 2 or frame_shape[0] <= 0 or frame_shape[1] <= 0:
+        return []
+    h, w = labels_np.shape
+    if h <= 0 or w <= 0 or stride <= 0:
+        return []
+
+    downsampled = labels_np[::stride, ::stride]
+    mask = downsampled > 0
+    if not np.any(mask):
+        return []
+
+    x_grid, y_grid = np.meshgrid(np.arange(0, w, stride), np.arange(0, h, stride))
+    vx = x_grid[mask]
+    vy = y_grid[mask]
+    vlabels = downsampled[mask].astype(int)
+
+    norm_x = (float(bbox[0]) + (vx / w) * float(bbox[2] - bbox[0])) / float(frame_shape[1])
+    norm_y = (float(bbox[1]) + (vy / h) * float(bbox[3] - bbox[1])) / float(frame_shape[0])
+    z = 0.05 * np.sin(vlabels)
+
+    return [
+        [round(float(nx), 4), round(float(ny), 4), round(float(nz), 4), int(lbl)]
+        for nx, ny, nz, lbl in zip(norm_x, norm_y, z, vlabels)
+    ]
+
 class PoseAnalysisAgent(BaseAgent):
     AGENT_NAME = "pose"
 
@@ -148,17 +179,7 @@ class PoseAnalysisAgent(BaseAgent):
             
             labels = pred_densepose.labels
             uv = pred_densepose.uv
-            
-            h, w = labels.shape
-            dense_points = []
-            for y in range(0, h, 6): # Downsample for bandwidth efficiency
-                for x in range(0, w, 6):
-                    label_val = int(labels[y, x])
-                    if label_val > 0:
-                        norm_x = (bbox[0] + (x / w) * (bbox[2] - bbox[0])) / frame.shape[1]
-                        norm_y = (bbox[1] + (y / h) * (bbox[3] - bbox[1])) / frame.shape[0]
-                        z = 0.05 * math.sin(label_val)
-                        dense_points.append([round(norm_x, 4), round(norm_y, 4), round(z, 4), label_val])
+            dense_points = downsample_densepose_labels(labels, bbox, frame.shape, stride=6)
             
             # Estimate angles based on frame index variation for demo consistency
             elbow_angle = 90.0 + math.sin(frame_idx * 0.15) * 60.0

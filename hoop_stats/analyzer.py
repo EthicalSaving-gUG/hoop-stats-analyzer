@@ -13,6 +13,25 @@ from .roi_tracker import MultiRoiTracker
 from .video_utils import get_video_info, get_segment_ranges, read_segment
 from .primitives import Point2D, bbox_to_ball, bbox_to_player
 
+
+def _attempt_jersey_ocr(ocr, detector, frame, target, meta: dict, cooldown_frames: int = 30) -> None:
+    """Attempts jersey OCR for an unidentified player while throttling consecutive failures."""
+    if meta.get("jersey", "Unknown") != "Unknown":
+        return
+    if meta.get("ocr_cooldown", 0) > 0:
+        meta["ocr_cooldown"] -= 1
+        return
+
+    crop = detector.get_jersey_crop(frame, target)
+    number = ocr.identify_number(crop)
+    if number:
+        meta["jersey"] = number
+        meta["ocr_cooldown"] = 0
+    else:
+        meta["ocr_attempts"] = meta.get("ocr_attempts", 0) + 1
+        meta["ocr_cooldown"] = cooldown_frames
+
+
 class BasketballAnalyzer:
     def __init__(self, video_path, output_name="game_stats"):
         self.video_path = video_path
@@ -93,11 +112,13 @@ class BasketballAnalyzer:
                     if obj_id not in self.player_metadata:
                         self.player_metadata[obj_id] = {"jersey": "Unknown", "team": "TBD"}
 
-                    if self.player_metadata[obj_id].get("jersey", "Unknown") == "Unknown":
-                        crop   = self.detector.get_jersey_crop(frame, capsule)
-                        number = self.ocr.identify_number(crop)
-                        if number:
-                            self.player_metadata[obj_id]["jersey"] = number
+                    _attempt_jersey_ocr(
+                        self.ocr,
+                        self.detector,
+                        frame,
+                        capsule,
+                        self.player_metadata[obj_id],
+                    )
 
                     # ── Jersey color & Referee detection (sampled every 30 frames) ──
                     if frame_idx % 30 == 0:
@@ -390,11 +411,13 @@ def _segment_worker(args):
                     if obj_id not in player_metadata:
                         player_metadata[obj_id] = {"jersey": "Unknown", "team": "TBD"}
 
-                    if player_metadata[obj_id].get("jersey", "Unknown") == "Unknown":
-                        crop   = detector.get_jersey_crop(frame, box)
-                        number = ocr.identify_number(crop)
-                        if number:
-                            player_metadata[obj_id]["jersey"] = number
+                    _attempt_jersey_ocr(
+                        ocr,
+                        detector,
+                        frame,
+                        box,
+                        player_metadata[obj_id],
+                    )
 
                     # Sample color during YOLO pulses
                     color = get_dominant_jersey_color(frame, box)
